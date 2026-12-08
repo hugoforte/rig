@@ -1049,8 +1049,9 @@ as clean. Before each worktree goes, `rig close` (with `--abandoned` or `--force
 and a close of a work closed elsewhere name its ignored files and folders, dotfiles and folders
 first, ten at most and a count of the rest. Left out: an ignored folder a setup or a build makes
 again (`node_modules/`, `dist/`, `build/`, `bin/`, `.venv/` and the like), and a secrets file
-still the same as the source `rig attach` copied it from. `rig tidy --dry-run` names them as what
-would go, and so does a `tidy` that skips a work, beside its `rig close --force`. Ignored files
+still the same as the source `rig attach` copied it from. `rig close --dry-run` (plain, with
+`--abandoned`, or on a work closed elsewhere) and `rig tidy --dry-run` name them as what would go,
+and so does a `tidy` that skips a work, beside its `rig close --force`. Ignored files
 inside a submodule are not listed. The teardown carries on, so pass the names to the user in so
 many words. A refusal would need `--force` past every project's dependencies, and which ignored
 files matter is a guess rig would be making (decision 236).

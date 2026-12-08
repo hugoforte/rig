@@ -6283,6 +6283,8 @@ cmds.close = ({ flags }) => {
   const postThem = () => say(C.dim(`Show the user each ticket and its text. Once they agree, post them and abandon the work (the text as it stands when you run it): \`${retry}\``))
   if (flags['dry-run']) {
     say(`dry run: \`rig close${abandoned ? ' --abandoned' : ''}${flags.force ? ' --force' : ''}\` would ${abandoned ? 'abandon' : 'close'} ${id}, and nothing was changed`)
+    // The preview of the teardown too: what the close will name before each worktree goes.
+    for (const r of worktreesHere(cfg, work)) sayIgnoredIn(cfg, r, { would: true })
     if (!writes.length) return say('  no tracker writes')
     say('the tracker writes it would make:')
     sayTicketWrites(writes)
@@ -6558,7 +6560,10 @@ function closeHere (cfg, work, flags) {
       for (const b of blockers) say(`    ${C.red('•')} ${b.message}`)
       // As the close it previews would.
       current.exitCode = 1
-    } else say(`dry run: would clear this machine's copy of ${work.id} (it was ${stoppedOn(work)}); no tracker writes, and nothing was changed`)
+    } else {
+      say(`dry run: would clear this machine's copy of ${work.id} (it was ${stoppedOn(work)}); no tracker writes, and nothing was changed`)
+      for (const r of worktreesHere(cfg, work)) sayIgnoredIn(cfg, r, { would: true })
+    }
     return
   }
   const { blockers, cleared } = clearLeftover(cfg, work, { force })

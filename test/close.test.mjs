@@ -1043,6 +1043,38 @@ test('a worktree git will not list is said in one line, and the close carries on
   assert.equal(fs.existsSync(dest), false)
 })
 
+// `rig close --dry-run` is the preview of a close, so it names what the close would name.
+test('rig close --dry-run names the ignored files the close would take, and changes nothing (#301)', () => {
+  const abandoning = ignoringWork('ignored-preview')
+  put(abandoning, '.env.local', 'SECRET=only-here\n')
+  let r = rig(['close', '--work', 'ignored-preview', '--abandoned', '--dry-run'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(strip(r.out), /would abandon ignored-preview[\s\S]*billing: 1 ignored file would go with it, and nothing else holds it:\n\s+• \.env\.local\n/)
+  assert.ok(fs.existsSync(path.join(abandoning, '.env.local')), 'a preview changes nothing')
+  assert.equal(record('ignored-preview').closedAt, undefined)
+
+  assert.equal(rig(['new', 'ignored-preview-landed', '--title', 'ignored-preview-landed work', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'ignored-preview-landed']).code, 0)
+  const landing = worktree('ignored-preview-landed', 'billing')
+  fs.writeFileSync(path.join(landing, '.gitignore'), IGNORES)
+  gitMust(landing, 'add', '.gitignore')
+  commitWork(landing, 'ignored-preview-landed: the work')
+  gitMust(landing, 'push', '-q', '-u', 'origin', 'HEAD')
+  seedPr({
+    branch: 'feat/ignored-preview-landed-work', number: 61, state: 'MERGED', head: gitMust(landing, 'rev-parse', 'HEAD'),
+    url: 'https://github.com/acme/billing/pull/61', mergedAt: '2026-09-20T00:00:00Z',
+  })
+  put(landing, '.auth/state.json', '{}\n')
+  r = rig(['close', '--work', 'ignored-preview-landed', '--dry-run'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(strip(r.out), /would close ignored-preview-landed[\s\S]*billing: 1 ignored folder would go with it, and nothing else holds it:\n\s+• \.auth\/\n/)
+  assert.ok(fs.existsSync(path.join(landing, '.auth', 'state.json')))
+
+  // The close it previewed, so no open work is left for the tests after this one.
+  assert.equal(rig(['close', '--work', 'ignored-preview', '--abandoned']).code, 0)
+  assert.equal(rig(['close', '--work', 'ignored-preview-landed']).code, 0)
+})
+
 // ------------------------------------------------- what now
 
 test('next points a fresh work at the repo interview, then at the design gate', () => {

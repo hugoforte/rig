@@ -240,3 +240,18 @@ test('tidy names the ignored files of a leftover it skips, beside the way to for
   assert.ok(fs.existsSync(path.join(dest, '.env.test')), 'a skip changes nothing')
   assert.equal(rig(['close', '--work', 'ignored-skipped', '--force']).code, 0)
 })
+
+test('close --dry-run on a leftover names the ignored files clearing it would take (#301)', () => {
+  const dest = closedElsewhere('ignored-preview', 61)
+  fs.writeFileSync(path.join(dest, '.gitignore'), '.env.test\n')
+  gitMust(dest, 'add', '.gitignore')
+  gitMust(dest, 'commit', '-qm', 'ignore local state')
+  gitMust(dest, 'push', '-q')
+  fs.writeFileSync(path.join(dest, '.env.test'), 'SECRET=only-here\n')
+
+  const r = rig(['close', '--work', 'ignored-preview', '--dry-run'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(strip(r.out), /dry run: would clear this machine's copy of ignored-preview[^\n]*\n[^\n]*billing: 1 ignored file would go with it, and nothing else holds it:\n\s+• \.env\.test\n/)
+  assert.ok(fs.existsSync(path.join(dest, '.env.test')), 'a preview changes nothing')
+  assert.equal(rig(['close', '--work', 'ignored-preview']).code, 0)
+})
