@@ -972,8 +972,10 @@ rig close                 # refuses if anything is uncommitted, unpushed, has an
                           # set of attempts, or is in the work folder without being rig's
 rig close                 # on a work already closed elsewhere: clears this machine's copy only
 rig close --abandoned     # stopped, not finished: the did-it-land checks are dropped; refuses and
-                          # prints each ticket comment it would post, word for word
-rig close --abandoned --yes  # the same, and posts those comments: only on the user's word
+                          # prints each ticket comment it would post
+rig close --abandoned --yes
+                          # the same, and posts those comments as they stand then: only on the
+                          # user's word
 rig close --dry-run       # every tracker write the close would make, and nothing changed
 ```
 
@@ -1049,8 +1051,6 @@ is recorded as dropped with the work. The ticket is told and left open — wheth
 solving is not rig's call — and open PRs are named and left alone, because closing someone's
 pull request is an outward-facing act rig does not take on its own.
 
-**An abandon shows its ticket comments before it posts them** (decision 235). A comment is read by everyone watching the ticket and is posted as the user, so `rig close --abandoned` first works out every tracker write it would make. If there is one, it refuses before touching anything (no teardown, no record change) and prints each ticket with the exact text it would get. Show the user that preview, and run it again with `--yes` only on their word. A ticket another open work still carries, in any tracker and as the work's own or a stage's, gets no comment at all: to its readers it would say the work on it stopped. The close says so (`not commenting on owner/repo#12: work-b still carries it`). An abandon with no comment to post (no tickets, every one shared, or no tracker) needs no `--yes`. A plain `rig close` still comments and closes without asking: its comments say what merged. `rig close --dry-run`, with or without `--abandoned`, lists every write (each comment's text, each close, each ticket left alone and why) and changes nothing: no teardown, no record, no commit, no tracker call. A close that would refuse says its blockers instead.
-
 Reach for it instead of `--force` all the same, and the difference is what each one records.
 Neither closes a ticket it cannot honestly close: a forced close has always left the issue
 open when the work branch's own pull request was still open, and a slice still up for review
@@ -1058,6 +1058,8 @@ is now said the same way, with the reason in the comment and `--force` named in 
 differs is the record. `--abandoned` says the work ended unfinished, and the phase reads
 `abandoned`; a forced close reads `closed`, with `forcedAt` the only sign anything was
 overridden.
+
+**`rig close --abandoned` shows its ticket comments before it posts them** (decision 235). A comment is read by everyone watching the ticket and is posted as the user, so the abandon first works out every tracker write it would make. If there is one, it refuses before touching anything (no teardown, no record change), prints each ticket with the text it would get, and names the command that posts them: the same one with `--yes`, keeping `--force` and `--data` where they were given. Show the user that preview, and run that command only on their word. The `--yes` run works the writes out again, so it posts the text as it stands when you run it, not a copy of the preview. A ticket another open work still carries, in any tracker and as the work's own or a stage's, gets no comment at all: to its readers it would say the work on it stopped. The close says so (`not commenting on owner/repo#12: work-b still carries it`), and a record that will not read leaves the ticket alone too, since that work may carry it. `rig reopen` leaves the same tickets alone. An abandon with no comment to post (no tickets, every one shared, or no tracker) needs no `--yes`. A plain `rig close` still comments and closes without asking, since its comments say what merged, and warns that `--yes` does nothing there. `rig close --dry-run`, with or without `--abandoned`, lists every write (each comment's text, each close, each ticket left alone and why) and changes nothing: no teardown, no record, no commit, no tracker call. A close that would refuse says its blockers instead, and exits 1 as it would.
 
 **A close made by mistake is undone with `rig reopen <id>`**, never by a new work on the same
 ticket. It puts the record back to open, keeping what the close recorded in `reopened`, puts the

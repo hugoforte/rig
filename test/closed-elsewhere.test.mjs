@@ -82,6 +82,28 @@ test('a leftover with an uncommitted change refuses the close, and keeps everyth
   assert.ok(fs.existsSync(path.join(dest, 'NOTES.md')))
 })
 
+// A leftover's close writes to no tracker, so its dry run says only whether it would clear the
+// copy here (hugoforte/rig#395).
+test('close --dry-run on a leftover with work only here says it would not clear it, and changes nothing (#395)', () => {
+  const r = rig(['close', '--dry-run', '--work', 'unsaved'])
+  assert.equal(r.code, 1, r.out)
+  assert.match(strip(r.out), /dry run: would not clear unsaved: it was closed on 2026-09-30[\s\S]*billing: 1 uncommitted change\(s\)/)
+  assert.ok(fs.existsSync(path.join(worktree('unsaved', 'billing'), 'NOTES.md')))
+  assert.equal(gitMust(dataRoot, 'status', '--porcelain'), '')
+})
+
+test('close --dry-run on a clean leftover says it would clear it, and clears nothing (#395)', () => {
+  closedElsewhere('dry-leftover', 59)
+  const head = gitMust(dataRoot, 'rev-parse', 'HEAD')
+  const r = rig(['close', '--dry-run', '--work', 'dry-leftover'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(strip(r.out), /dry run: would clear this machine's copy of dry-leftover \(it was closed on 2026-09-30\); no tracker writes, and nothing was changed/)
+  assert.ok(fs.existsSync(worktree('dry-leftover', 'billing')))
+  assert.ok(hasBranch(mirror('billing'), 'feat/dry-leftover-work'), 'the mirror copy is kept')
+  assert.equal(gitMust(dataRoot, 'rev-parse', 'HEAD'), head)
+  assert.equal(gitMust(dataRoot, 'status', '--porcelain'), '')
+})
+
 test('tidy --dry-run says what it would clear and skip, and changes nothing', () => {
   closedElsewhere('tidy-me', 52)
   const r = rig(['tidy', '--dry-run'])

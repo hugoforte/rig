@@ -66,7 +66,7 @@ Read `<root>/AGENTS.md` in full. It is the single source of truth for how rig wo
 | Landed and verified where it was deployed: the user docs | the `rig-docs` skill, then `rig save -m "user docs updated" --documented` |
 | Leaving a work for another session | the `rig-handoff` skill |
 | Finished | `rig close`; if it names a session still at work, tell the user which. Once it has closed, settle this chat if it is the work's own and offer nothing more, as `AGENTS.md`'s "Closing" says |
-| Stopped without finishing | `rig close --abandoned`; when it refuses with ticket comments, show the user each ticket and its exact text, and run it again with `--yes` only on their word; then as for Finished |
+| Stopped without finishing | `rig close --abandoned`; when it refuses with ticket comments, show the user each ticket and its text, and run the command it names (with `--yes`) only on their word: it posts the text as it stands when you run it; then as for Finished |
 | Closed or abandoned by mistake | `rig reopen <id>`, never a new work on the same ticket |
 | A command died with "run `rig update`" | `rig update`, from the installed checkout |
 | Whose knowledge is in hand | `rig use` |

@@ -1291,7 +1291,7 @@ const trees = cfg => worktrees({
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)
 
 // Flags that never take a value, so `rig new --ticket my-id` keeps its positional.
-const BOOL_FLAGS = new Set(['ticket', 'no-ticket', 'dry-run', 'yes','designed', 'adversarial', 'no-adversarial', 'reviewed', 'learned', 'documented', 'abandoned', 'setup', 'cut', 'force', 'run', 'refresh', 'quick', 'verbose', 'help', 'restarted', 'json', 'no-open', 'tip', 'planned', 'link', 'land', 'by-agent', 'transcripts', 'all', 'public', 'adopt', 'disown'])
+const BOOL_FLAGS = new Set(['ticket', 'no-ticket', 'dry-run', 'yes', 'designed', 'adversarial', 'no-adversarial', 'reviewed', 'learned', 'documented', 'abandoned', 'setup', 'cut', 'force', 'run', 'refresh', 'quick', 'verbose', 'help', 'restarted', 'json', 'no-open', 'tip', 'planned', 'link', 'land', 'by-agent', 'transcripts', 'all', 'public', 'adopt', 'disown'])
 
 // The short flags rig accepts, each an alias of the long name commands read.
 const SHORT_FLAGS = { m: 'message', h: 'help' }
@@ -1766,8 +1766,8 @@ function writeTickets (writes) {
   }
 }
 
-// The list, as the dry run and the abandon's preview show it: each ticket with the exact text it
-// would be sent, indented under it, and each one left alone with the reason.
+// The list, as the dry run and the abandon's preview show it: each ticket with the text it would
+// be sent, indented under it, and each one left alone with the reason.
 function sayTicketWrites (writes) {
   for (const w of writes) {
     if (w.skip) { say(`  ${w.skip}`); continue }
@@ -6194,6 +6194,9 @@ cmds.plan = ({ flags }) => {
 }
 
 cmds.close = ({ flags }) => {
+  // `--yes=false` would read as a yes, and posting as the user is the one thing --yes decides.
+  if (flags.yes !== undefined && flags.yes !== true) die(`--yes takes no value (got --yes=${flags.yes}): pass --yes to post the comments, or leave it out`)
+  if (flags.yes && !flags.abandoned) warn('--yes does nothing without --abandoned: a plain close posts its comments without asking')
   const cfg = config()
   const work = openWork(cfg, flags)
   const id = work.id
@@ -6262,22 +6265,28 @@ cmds.close = ({ flags }) => {
   // run and the abandon's preview show this list, and the close makes it, so the three cannot
   // disagree. Nothing above has been saved, so returning here changes nothing.
   const writes = ticketWrites(cfg, work, states, { abandoned, stages: stack })
-  if (flags['dry-run']) {
-    say(`dry run: \`rig close${abandoned ? ' --abandoned' : ''}\` would ${abandoned ? 'abandon' : 'close'} ${id}, and nothing was changed`)
-    if (!writes.length) return say('  no tracker writes')
-    say('the tracker writes it would make:')
-    return sayTicketWrites(writes)
-  }
   // A comment on a ticket is something other people read, posted as the user, and an abandon is
   // the close an agent most often runs on its own (hugoforte/rig#395). No rig command waits for an
-  // answer, so the abandon refuses, shows each ticket with its exact text, and posts only when run
+  // answer, so the abandon refuses, shows each ticket with its text, and posts only when run
   // again with --yes. A close that landed posts without asking: its comments say what merged.
-  const posts = writes.filter(w => !w.skip)
-  if (abandoned && posts.length && !flags.yes) {
+  // The --yes run works the writes out again, so what it posts is the text as it stands then.
+  const posts = abandoned ? writes.filter(w => !w.skip) : []
+  // The command that posts them: this one, with every flag that changes what it does kept.
+  const retry = `rig close --abandoned${flags.force ? ' --force' : ''} --work ${id}${rootHoldingWork(where().roots, id).holders.length > 1 ? ` --data ${where().name}` : ''} --yes`
+  const postThem = () => say(C.dim(`Show the user each ticket and its text. Once they agree, post them and abandon the work (the text as it stands when you run it): \`${retry}\``))
+  if (flags['dry-run']) {
+    say(`dry run: \`rig close${abandoned ? ' --abandoned' : ''}${flags.force ? ' --force' : ''}\` would ${abandoned ? 'abandon' : 'close'} ${id}, and nothing was changed`)
+    if (!writes.length) return say('  no tracker writes')
+    say('the tracker writes it would make:')
+    sayTicketWrites(writes)
+    if (posts.length && !flags.yes) { say(''); postThem() }
+    return
+  }
+  if (posts.length && !flags.yes) {
     warn(`not abandoning ${id}: it would post ${posts.length === 1 ? 'a comment' : `${posts.length} comments`} as you, so nothing was changed:`)
     sayTicketWrites(writes)
     say('')
-    say(C.dim(`Show the user each ticket and its text. Once they agree, post them and abandon the work: \`rig close --abandoned --work ${id} --yes\``))
+    postThem()
     current.exitCode = 1
     return
   }
@@ -6470,6 +6479,8 @@ function closeHere (cfg, work, flags) {
     if (blockers.length && !force) {
       warn(`dry run: would not clear ${work.id}: it was ${stoppedOn(work)}, but this machine has work that is nowhere else:`)
       for (const b of blockers) say(`    ${C.red('•')} ${b.message}`)
+      // As the close it previews would.
+      current.exitCode = 1
     } else say(`dry run: would clear this machine's copy of ${work.id} (it was ${stoppedOn(work)}); no tracker writes, and nothing was changed`)
     return
   }
@@ -6565,9 +6576,19 @@ function reopenWriteBack (cfg, work, stopped) {
   const keys = [...new Set([work.tickets || [], ...work.stages.map(s => s.tickets || [])].flat())]
   const opening = `Reopened — \`rig reopen\` ran. The work was ${stopped} and is open again.`
   const body = link => [opening, ...contextDocLines(work.id, link)].join('\n')
+  // A ticket another open work carries, or may, was left alone by the abandon for that reason
+  // (hugoforte/rig#395), and is left alone here for the same one.
+  const carriers = carriedElsewhere(cfg, work)
   for (const key of keys) {
     const route = routeTicket(cfg, work, key)
     if (!tellable(key, route)) continue
+    const found = carriers(key)
+    if (keptOpen(found)) {
+      const shared = notOnShared(key, found)
+      if (shared.warn) warn(shared.skip)
+      else step(shared.skip)
+      continue
+    }
     const tracker = trackerProviders()[route.kind]
     const notCommented = tracker.closes
       ? trackerFailure(() => tracker.comment(key, body(linkOrSay(key.split('#')[0]))))
@@ -7510,9 +7531,10 @@ const USAGE = `  rig init                        one-time setup; "rig prompt set
                                    work folder still refuse; the ticket is told and open
                                    PRs are left alone; a ticket another open work carries
                                    gets no comment
-       --yes                       with --abandoned: post the ticket comments; without it,
-                                   an abandon that would post one refuses, changes nothing
-                                   and prints each ticket with its exact text
+       --yes                       with --abandoned: post the ticket comments, as their text
+                                   stands then; without it, an abandon that would post one
+                                   refuses, changes nothing and prints each ticket with
+                                   its text and the command that posts them
        --dry-run                   list every tracker write the close would make (each
                                    comment's text, each close, each ticket left alone and
                                    why) and change nothing

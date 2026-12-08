@@ -588,8 +588,10 @@ test('a public repo\'s ticket is told another work carries it, without naming th
 // shown first, with its exact text, and posted only on `--yes`. `--dry-run` lists every tracker
 // write a close would make, and makes none.
 
-// The data root's commit count, which a close that changed nothing leaves where it was.
+// The data root's commit count and its uncommitted changes, which a close that changed nothing
+// leaves as they were: the same count, and none.
 const dataCommits = () => gitMust(dataRoot, 'rev-list', '--count', 'HEAD')
+const dataChanges = () => gitMust(dataRoot, 'status', '--porcelain')
 // A comment's text as the preview prints it, each line indented under its ticket.
 const indented = body => body.split('\n').map(l => (l ? `    ${l}` : '')).join('\n')
 const ABANDONED = 'Abandoned — `rig close --abandoned` ran. The work was stopped without finishing; the issue stays open.'
@@ -604,6 +606,34 @@ test('abandoning a work whose ticket another open work carries posts no comment,
   assert.ok(r.out.includes('not commenting on Acme/Billing#101: carry-on still carries it'), r.out)
   assert.equal(issueNumbered(101).comments.length, 0)
   assert.ok(record('carry-stop').abandonedAt, 'the abandon went ahead')
+})
+
+test('reopening it leaves that ticket alone too, while the other work still carries it (#395)', () => {
+  const r = rig(['reopen', 'carry-stop'])
+  assert.equal(r.code, 0, r.out)
+  assert.ok(r.out.includes('not commenting on Acme/Billing#101: carry-on still carries it'), r.out)
+  assert.equal(issueNumbered(101).comments.length, 0)
+})
+
+test('an abandon with one shared ticket and one not refuses, showing the skip and the one comment (#395)', () => {
+  seedIssue(105, 'Mixed, shared')
+  seedIssue(106, 'Mixed, alone')
+  assert.equal(rig(['new', 'mixed-carrier', '--title', 'Mixed carrier', '--type', 'feat', '--key', 'acme/billing#105']).code, 0)
+  assert.equal(rig(['new', 'mixed', '--title', 'Mixed', '--type', 'feat', '--key', 'acme/billing#105']).code, 0)
+  assert.equal(rig(['ticket', 'acme/billing#106', '--work', 'mixed']).code, 0)
+  const before = dataCommits()
+
+  const r = rig(['close', '--abandoned', '--work', 'mixed'])
+  const out = strip(r.out)
+  assert.equal(r.code, 1, out)
+  assert.match(out, /not abandoning mixed: it would post a comment as you/)
+  assert.ok(out.includes('  not commenting on acme/billing#105: mixed-carrier still carries it\n'), out)
+  assert.ok(out.includes(`  comment on acme/billing#106:\n${indented(`${ABANDONED}\n\nContext doc: work/mixed/context.md in the rig data root`)}\n`), out)
+  assert.doesNotMatch(out, /comment on acme\/billing#105/)
+  assert.deepEqual([issueNumbered(105).comments.length, issueNumbered(106).comments.length], [0, 0])
+  assert.equal(record('mixed').closedAt, undefined)
+  assert.equal(dataCommits(), before)
+  assert.equal(dataChanges(), '')
 })
 
 test('abandoning with a ticket no other work carries shows each ticket and its exact text, and refuses without --yes (#395)', () => {
@@ -622,6 +652,7 @@ test('abandoning with a ticket no other work carries shows each ticket and its e
   assert.equal(record('alone').closedAt, undefined, 'the work is still open')
   assert.ok(fs.existsSync(worktree('alone', 'billing')), 'nothing torn down')
   assert.equal(dataCommits(), before, 'and nothing committed')
+  assert.equal(dataChanges(), '', 'or left to commit')
 })
 
 test('the same abandon with --yes posts that comment and abandons the work (#395)', () => {
@@ -645,11 +676,14 @@ test('`rig close --abandoned --dry-run` lists the comments it would post and cha
   assert.equal(r.code, 0, out)
   assert.ok(out.includes(`  comment on acme/billing#103:\n${indented(`${ABANDONED}\n\nContext doc: work/dry-abandon/context.md in the rig data root`)}\n`), out)
   assert.match(out, /nothing was changed/)
+  // It ends with the command that posts them, as the refusal does.
+  assert.match(out, /`rig close --abandoned --work dry-abandon --yes`\n$/)
   assert.doesNotMatch(out, /removed worktree/)
   assert.equal(issueNumbered(103).comments.length, 0)
   assert.equal(record('dry-abandon').closedAt, undefined)
   assert.ok(fs.existsSync(worktree('dry-abandon', 'billing')))
   assert.equal(dataCommits(), before)
+  assert.equal(dataChanges(), '')
 })
 
 test('a plain `rig close --dry-run` on a landed work lists the comment and the close, and changes nothing (#395)', () => {
@@ -668,6 +702,73 @@ test('a plain `rig close --dry-run` on a landed work lists the comment and the c
   assert.ok(fs.existsSync(worktree('dry-landed', 'billing')))
   assert.ok(hasBranch(bare('billing'), 'feat/dry-landed-work'), 'the branch is still on the remote')
   assert.equal(dataCommits(), before)
+  assert.equal(dataChanges(), '')
+})
+
+test('--yes without --abandoned is said to do nothing, and a value on it is refused (#395)', () => {
+  const r = rig(['close', '--yes', '--dry-run', '--work', 'dry-landed'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(strip(r.out), /--yes does nothing without --abandoned/)
+
+  // `--yes=false` is no yes, and no rig flag reads a value as a no, so it is refused outright.
+  const v = rig(['close', '--abandoned', '--yes=false', '--work', 'dry-landed'])
+  assert.equal(v.code, 1, v.out)
+  assert.match(strip(v.out), /--yes takes no value/)
+  assert.equal(issueNumbered(104).comments.length, 0)
+  assert.equal(record('dry-landed').closedAt, undefined)
+})
+
+test('a dry run of a close that would refuse says the blockers, and changes nothing (#395)', () => {
+  assert.equal(rig(['new', 'dry-blocked', '--title', 'Dry blocked', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'dry-blocked']).code, 0)
+  fs.writeFileSync(path.join(worktree('dry-blocked', 'billing'), 'NOTES.md'), 'unsaved\n')
+  const before = dataCommits()
+
+  const r = rig(['close', '--dry-run', '--work', 'dry-blocked'])
+  const out = strip(r.out)
+  assert.equal(r.code, 1, out)
+  assert.match(out, /unfinished business/)
+  assert.match(out, /billing: 1 uncommitted change\(s\)/)
+  assert.ok(fs.existsSync(path.join(worktree('dry-blocked', 'billing'), 'NOTES.md')))
+  assert.equal(record('dry-blocked').closedAt, undefined)
+  assert.equal(dataCommits(), before)
+  assert.equal(dataChanges(), '')
+})
+
+test('an abandon forced past a blocker keeps --force in the command it names, and its dry run says so (#395)', () => {
+  seedIssue(107, 'Forced abandon')
+  assert.equal(rig(['new', 'forced-abandon', '--title', 'Forced abandon', '--type', 'feat', '--key', 'acme/billing#107']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'forced-abandon']).code, 0)
+  const notes = path.join(worktree('forced-abandon', 'billing'), 'NOTES.md')
+  fs.writeFileSync(notes, 'unsaved\n')
+
+  const d = strip(rig(['close', '--abandoned', '--force', '--dry-run', '--work', 'forced-abandon']).out)
+  assert.match(d, /^dry run: `rig close --abandoned --force` would abandon forced-abandon/m)
+  assert.ok(d.includes('`rig close --abandoned --force --work forced-abandon --yes`'), d)
+
+  const r = rig(['close', '--abandoned', '--force', '--work', 'forced-abandon'])
+  const out = strip(r.out)
+  assert.equal(r.code, 1, out)
+  assert.ok(out.includes('`rig close --abandoned --force --work forced-abandon --yes`'), out)
+  assert.ok(fs.existsSync(notes), 'nothing torn down')
+  assert.equal(issueNumbered(107).comments.length, 0)
+  assert.equal(dataChanges(), '')
+})
+
+test('an abandon leaves a ticket alone while a record that will not read may carry it, and says so (#395)', () => {
+  seedIssue(108, 'Maybe carried')
+  assert.equal(rig(['new', 'unread-carrier', '--title', 'Unread carrier', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['new', 'abandon-unread', '--title', 'Abandon unread', '--type', 'feat', '--key', 'acme/billing#108']).code, 0)
+  const f = path.join(dataRoot, 'work', 'unread-carrier', 'work.json')
+  const was = fs.readFileSync(f, 'utf8')
+  fs.writeFileSync(f, '{ not json')
+  let r
+  try { r = rig(['close', '--abandoned', '--work', 'abandon-unread']) } finally { fs.writeFileSync(f, was) }
+
+  assert.equal(r.code, 0, r.out)
+  assert.ok(strip(r.out).includes('not commenting on acme/billing#108: could not tell whether unread-carrier carries it'), r.out)
+  assert.equal(issueNumbered(108).comments.length, 0)
+  assert.ok(record('abandon-unread').abandonedAt)
 })
 
 // ------------------------------------------------- abandoning
