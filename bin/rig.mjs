@@ -1506,6 +1506,37 @@ function linkOrSay (spec) {
   return false
 }
 
+// Why one of `work`'s tickets may not be named on the PR into `spec`, or null when it may
+// (hugoforte/rig#344). A key names its repo and number, and GitHub keeps a body's edit history,
+// so a ticket is named only where the PR's readers can read it too. A GitHub ticket: one in
+// `spec` itself, one in a public repo, or one in a repo of `spec`'s owner at least as visible as
+// `spec`, since a private or internal repo's readers are its owner's people. A key in a tracker
+// outside GitHub only on a private repo's PR, whose readers are its owner's people, and only
+// when that owner's tracker holds the key (`routeTicket`): an internal or public repo's readers,
+// or another org's, may not be its readers. A visibility GitHub would not say, for either side,
+// leaves the ticket off, as `mayLink` leaves the link, and says so in `unknown`.
+function ticketOffPr (cfg, work, key, spec) {
+  const owner = spec.split('/')[0].toLowerCase()
+  const unsaid = s => ({ why: `GitHub would not say how visible ${s} is`, unknown: true })
+  if (!isGithubKey(key)) {
+    const here = visibilityOf(spec)
+    if (!here) return unsaid(spec)
+    if (here !== 'private') return { why: 'its tracker is not GitHub, so the PR\'s readers may not be its readers' }
+    const org = routeTicket(cfg, work, key).org
+    if (!org) return { why: 'rig cannot tell which org\'s tracker holds it' }
+    return org.toLowerCase() === owner ? null : { why: `its tracker is ${org}'s, not ${spec.split('/')[0]}'s` }
+  }
+  const repo = key.split('#')[0]
+  if (repo.toLowerCase() === spec.toLowerCase()) return null
+  const there = visibilityOf(repo)
+  if (there === 'public') return null
+  if (!there) return unsaid(repo)
+  if (repo.split('/')[0].toLowerCase() !== owner) return { why: `it is ${there} to another owner` }
+  const here = visibilityOf(spec)
+  if (!here) return unsaid(spec)
+  return REACH.indexOf(there) >= REACH.indexOf(here) ? null : { why: 'it is less visible than the PR' }
+}
+
 // The context-doc line and the blank line above it, as lines to spread into a body.
 const contextDocLines = (id, link) => (link ? ['', `Context doc: ${contextDocRef(id)}`] : [])
 
@@ -2712,7 +2743,7 @@ cmds.new = ({ flags, positional }) => {
   const idKey = /^([A-Z][A-Z0-9]+-\d+)/.exec(id)?.[1] ?? ''
   // Only a PROJ-123 key goes in the branch name. GitHub keys carry `#` and `/`, and the
   // PR body names those instead: `Fixes` where its merge is the work landing (`closedByPr`),
-  // `Tickets:` everywhere else.
+  // and otherwise `Tickets:` on each PR whose readers can read the ticket (`ticketOffPr`).
   const branchKey = keys.find(isProjectKey) || idKey
   const branchSlug = flags.slug || slug(title || id.replace(/^[A-Z][A-Z0-9]+-\d+-?/, '') || id)
   const branch = flags.branch ||
@@ -4505,13 +4536,17 @@ cmds.next = ({ flags }) => {
     }),
     // The comparison `rig pr --refresh` makes, and never while a stage's PR is unknown, which
     // is when the refresh would refuse. Nor for a repo whose visibility GitHub would not say: a
-    // body without the context doc is then no evidence the PR is wrong.
+    // body without the context doc is then no evidence the PR is wrong. A ticket whose
+    // visibility GitHub would not say may be on the PR or off it, each on its own, so the body
+    // compared names exactly those of them the PR's `Tickets:` line names.
     prStale: unknownStages(stack).length ? []
       : repos.filter((r, i) => {
         if (r.pr?.state !== 'OPEN') return false
         const spec = repoSpec(work.repos[i])
         const link = mayLink(spec)
-        return link !== null && !prSaysRecord(r.pr, prText(cfg, work, stack, { spec, link, number: r.pr.number }))
+        if (link === null) return false
+        const tickets = namingUnknown(work, prTickets(cfg, work, stack, spec), ticketsOnPr(r.pr.body))
+        return !prSaysRecord(r.pr, prText(cfg, work, stack, { spec, link, number: r.pr.number, tickets }))
       }).map(r => r.repo),
     pages: work.closedAt ? [] : pagesForNext(cfg, work, repos, states, stack),
     replaced: replacedStages(cfg, work, stack),
@@ -4639,13 +4674,14 @@ const pullRequestProse = id => (exists(contextFile(id)) ? pullRequestSaid(readTe
 // assembled rather than retyped, and that the stage table is rendered from the stack rather
 // than hand-maintained, which is the whole complaint against the rollout plan.
 //
-// Written for one repo, `spec`: which tickets its merge closes, and whether the context doc may
-// be linked from it (`link`, from `mayLink`), are both questions about that repo.
-function prBody (cfg, work, stack, { spec, link, number }) {
+// Written for one repo, `spec`: which tickets its merge closes, which others it may name
+// (`prTickets`), and whether the context doc may be linked from it (`link`, from `mayLink`), are
+// all questions about that repo. A caller that has the tickets already passes them, so the data
+// root's records are read once a repo.
+function prBody (cfg, work, stack, { spec, link, number, tickets = prTickets(cfg, work, stack, spec) }) {
   const lines = []
   if (work.title) lines.push(work.title, '')
-  const fixes = closedByPr(cfg, work, stack, spec)
-  const named = (work.tickets || []).filter(k => !fixes.includes(k))
+  const { fixes, named } = tickets
   if (fixes.length || named.length) {
     lines.push(...fixes.map(k => `Fixes ${k}`), ...(named.length ? [`Tickets: ${named.join(', ')}`] : []), '')
   }
@@ -4690,12 +4726,49 @@ function closedByPr (cfg, work, stack, spec) {
     k.split('#')[0].toLowerCase() === spec.toLowerCase() && !keptOpen(carriers(k)))
 }
 
+// The tickets the PR into `spec` carries: `fixes`, closed by its merge, and `named` on its
+// `Tickets:` line; and `left`, each other ticket with why it is off the PR (`ticketOffPr`). A
+// `Fixes` ticket is in `spec` itself, so it is never left off.
+function prTickets (cfg, work, stack, spec) {
+  const fixes = closedByPr(cfg, work, stack, spec)
+  const named = []
+  const left = []
+  for (const key of (work.tickets || []).filter(k => !fixes.includes(k))) {
+    const off = ticketOffPr(cfg, work, key, spec)
+    if (off) left.push({ key, ...off })
+    else named.push(key)
+  }
+  return { fixes, named, left }
+}
+
+// The keys an open PR's body names on its `Tickets:` line.
+const ticketsOnPr = body => new Set((/^Tickets: (.*)$/m.exec((body ?? '').replace(/\r\n/g, '\n'))?.[1] ?? '').split(', ').filter(Boolean))
+
+// `tickets` with each ticket left off only because GitHub would not say a visibility named after
+// all, where `onPr` names it: the body an open PR may say while a lookup fails, which only
+// `rig next`'s staleness compare asks for and nothing ever writes. The work's order is kept.
+function namingUnknown (work, tickets, onPr) {
+  const also = new Set(tickets.left.filter(t => t.unknown && onPr.has(t.key)).map(t => t.key))
+  if (!also.size) return tickets
+  return {
+    fixes: tickets.fixes,
+    named: (work.tickets || []).filter(k => tickets.named.includes(k) || also.has(k)),
+    left: tickets.left.filter(t => !also.has(t.key)),
+  }
+}
+
+// One dim line for each ticket left off the PR into `spec`, said where `rig pr` writes the
+// body and never where `rig next` only compares it, which would repeat it on every run.
+function sayTicketsLeftOff (spec, tickets) {
+  for (const { key, why } of tickets.left) say(C.dim(`· left ${key} off the PR into ${spec}: ${why}`))
+}
+
 const repoSpec = entry => `${entry.org}/${entry.repo}`
 
 // Everything `rig pr` writes into one repo's pull request, rendered from the record as it
 // stands. The one renderer for opening a PR, refreshing it, and asking whether an open one has
 // gone stale, so the three cannot disagree about what the PR should say.
-const prText = (cfg, work, stack, { spec, link, number }) => ({ title: work.title || work.id, body: prBody(cfg, work, stack, { spec, link, number }) })
+const prText = (cfg, work, stack, { spec, link, number, tickets }) => ({ title: work.title || work.id, body: prBody(cfg, work, stack, { spec, link, number, tickets }) })
 
 // Which release a work PR asks for, and why — "a minor release (the branch prefix `feat/`)" —
 // as the `version` check's own `bumpFor` reads it (decision 130). Null on a repo that does not
@@ -4773,10 +4846,12 @@ cmds.pr = ({ flags }) => {
     if (verified && (forThisPr || ['stale', 'elsewhere', 'unverified'].includes(verified.state))) step(`${entry.repo}: no check has passed at this patch — \`rig check ${entry.repo} --run\``)
     if (verified?.state === 'unknown') step(`${entry.repo}: could not tell whether a check passed at this patch (${verified.error})`)
     const spec = repoSpec(entry)
-    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec) })
+    const tickets = prTickets(cfg, work, stack, spec)
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), tickets })
     let made = null
     const failed = trackerFailure(() => { made = github().createPr(entry.org, entry.repo, { branch: work.branch, base, ...text }) })
     if (failed) { warn(`${entry.repo}: could not open a PR (${failed})`); continue }
+    sayTicketsLeftOff(spec, tickets)
     ok(`${entry.repo}: PR #${made.number} → ${base}  ${C.dim(made.url)}`)
     sayRelease([])
   }
@@ -5212,7 +5287,9 @@ function refreshPrs (cfg, work, stack) {
     if (prError) { warn(`${entry.repo}: GitHub would not say whether a PR is open (${prError}) — nothing refreshed`); continue }
     if (pr?.state !== 'OPEN') { step(`${entry.repo}: no open PR — nothing to refresh`); continue }
     const spec = repoSpec(entry)
-    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), number: pr.number })
+    const tickets = prTickets(cfg, work, stack, spec)
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), number: pr.number, tickets })
+    sayTicketsLeftOff(spec, tickets)
     if (prSaysRecord(pr, text)) { step(`${entry.repo}: PR #${pr.number} is already up to date`); continue }
     const failed = trackerFailure(() => github().editPr(entry.org, entry.repo, pr.number, text))
     if (failed) { warn(`${entry.repo}: could not refresh PR #${pr.number} (${failed})`); continue }

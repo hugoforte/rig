@@ -807,7 +807,19 @@ The same rule holds for `rig close`'s comments on GitHub tickets and for the iss
 --ticket` opens; Jira comments keep the link. In a work of **one** repo, each of the work's own
 GitHub tickets in that repo gets a `Fixes` line, since merging that PR is the work landing,
 unless another open work carries it too; every
-other ticket is named on the `Tickets:` line and closed by `rig close`.
+other ticket is closed by `rig close`, and named on the `Tickets:` line where the rule below
+allows. The `Tickets:` line names
+a ticket only where the PR's readers are likely to read it too, since its key names its repo: one
+in the PR's own repo, in a public repo, or in a repo of the same owner **at least as visible** as
+the PR's; one in a tracker outside GitHub (Jira, Linear) only on a private repo's PR, and only
+when the tracker is the PR repo owner's own in `rig.json`. Owner and visibility are a proxy:
+GitHub grants access per repo, so two private repos of one owner can still have different readers.
+Any other ticket is left off the body, and so is one whose visibility GitHub would not say. When
+GitHub would not say the PR repo's own visibility, only its own tickets and public repos' are
+named. `rig pr` and `rig pr --refresh`
+print one dim line for each (`· left owner/secret#4 off the PR into owner/open: it is less
+visible than the PR`). The rule covers the body's `Tickets:` line only: a Jira key in the branch
+name or the title still reaches the PR.
 
 **It says which release the PR asks for.** On a repo that releases the way rig does, by a bump
 each PR names (it carries a `release:` label), `rig pr` prints the bump beside the PR it opens

@@ -414,7 +414,7 @@ test('a data root GitHub will not say for leaves the link out as well, and says 
 
 test('a single-repo work\'s PR closes its own tickets, and only names one in another repo (#202)', () => {
   pushedWork('fixing', 'Fixing work', ['ticket', 'acme/billing#40'], ['ticket', 'acme/other#41'])
-  assert.equal(rig(['pr', '--work', 'fixing']).code, 0)
+  assert.equal(withVisibility('acme/other', 'private', () => rig(['pr', '--work', 'fixing'])).code, 0)
   assert.match(bodyOf('feat/fixing-work'), /^Fixing work\n\nFixes acme\/billing#40\nTickets: acme\/other#41\n/)
 })
 
@@ -472,6 +472,153 @@ test('in a work of two repos no one PR closes a ticket, because its merge is not
   const body = bodyOf('feat/two-repos')
   assert.match(body, /\nTickets: acme\/billing#42\n/)
   assert.doesNotMatch(body, /Fixes/)
+})
+
+// What `rig pr` says of a ticket it leaves off the PR into `spec`, global so a test can count it.
+const leftOff = (key, why, spec = 'acme/billing') => new RegExp(`left ${escape(key)} off the PR into ${escape(spec)}: ${escape(why)}`, 'g')
+const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// rig.json's whole tracker map for the length of `fn`, for a ticket held by an org the work is not in.
+const withTrackers = (tracker, fn) => {
+  const file = path.join(dataRoot, 'rig.json')
+  const was = fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), tracker }, null, 2))
+  try { return fn() } finally { fs.writeFileSync(file, was) }
+}
+const ACME_JIRA = { acme: { kind: 'jira', project: 'PROJ' } }
+
+test('a public repo\'s PR names a public repo\'s ticket and leaves a private one\'s off, saying so once (#344)', () => {
+  setVisibility('acme/open', 'public')
+  setVisibility('acme/secret', 'private')
+  pushedWork('mixed-tickets', 'Mixed tickets', ['ticket', 'acme/open#61'], ['ticket', 'acme/secret#62'])
+  const r = withVisibility('acme/billing', 'public', () => rig(['pr', '--work', 'mixed-tickets']))
+  assert.equal(r.code, 0, r.out)
+  const body = bodyOf('feat/mixed-tickets')
+  assert.match(body, /^Tickets: acme\/open#61$/m)
+  assert.doesNotMatch(body, /secret/)
+  assert.equal(r.out.match(leftOff('acme/secret#62', 'it is less visible than the PR'))?.length, 1, r.out)
+})
+
+test('a private repo\'s PR names every ticket of its own owner, and a public repo\'s (#344)', () => {
+  const r = refresh('mixed-tickets')
+  assert.match(bodyOf('feat/mixed-tickets'), /^Tickets: acme\/open#61, acme\/secret#62$/m)
+  assert.doesNotMatch(r.out, /left .* off the PR/)
+})
+
+test('a ticket in a tracker outside GitHub is left off a public or internal repo\'s PR and kept on a private one\'s (#344)', () => {
+  pushedWork('jira-ticket', 'Jira ticket', ['ticket', 'PROJ-42'])
+  for (const visibility of ['public', 'internal']) {
+    const r = withVisibility('acme/billing', visibility, () => visibility === 'public' ? rig(['pr', '--work', 'jira-ticket']) : refresh('jira-ticket'))
+    assert.equal(r.code, 0, r.out)
+    assert.doesNotMatch(bodyOf('feat/jira-ticket'), /PROJ-42|Tickets:/, visibility)
+    assert.match(r.out, leftOff('PROJ-42', 'its tracker is not GitHub, so the PR\'s readers may not be its readers'), visibility)
+  }
+  withTrackers(ACME_JIRA, () => refresh('jira-ticket'))
+  assert.match(bodyOf('feat/jira-ticket'), /^Tickets: PROJ-42$/m)
+})
+
+test('a tracker key is left off a private repo\'s PR when another org\'s tracker holds it, or rig cannot tell whose (#344)', () => {
+  const r = withTrackers({ kealu: { kind: 'jira', project: 'PROJ' } }, () => refresh('jira-ticket'))
+  assert.doesNotMatch(bodyOf('feat/jira-ticket'), /PROJ-42/)
+  assert.match(r.out, leftOff('PROJ-42', 'its tracker is kealu\'s, not acme\'s'))
+  // acme's tracker is `none`, and no other org claims the key.
+  const none = refresh('jira-ticket')
+  assert.doesNotMatch(bodyOf('feat/jira-ticket'), /PROJ-42/)
+  assert.match(none.out, leftOff('PROJ-42', 'rig cannot tell which org\'s tracker holds it'))
+})
+
+test('a private or internal repo\'s ticket under another owner is left off a private repo\'s PR, and a public one\'s is named (#344)', () => {
+  setVisibility('kealu/app', 'private')
+  setVisibility('kealu/hub', 'internal')
+  setVisibility('kealu/site', 'public')
+  pushedWork('cross-owner', 'Cross owner', ['ticket', 'kealu/app#12'], ['ticket', 'kealu/hub#13'], ['ticket', 'kealu/site#3'])
+  const r = rig(['pr', '--work', 'cross-owner'])
+  assert.equal(r.code, 0, r.out)
+  const body = bodyOf('feat/cross-owner')
+  assert.match(body, /^Tickets: kealu\/site#3$/m)
+  assert.doesNotMatch(body, /kealu\/app|kealu\/hub/)
+  assert.equal(r.out.match(leftOff('kealu/app#12', 'it is private to another owner'))?.length, 1, r.out)
+  assert.equal(r.out.match(leftOff('kealu/hub#13', 'it is internal to another owner'))?.length, 1, r.out)
+})
+
+test('an internal repo\'s PR leaves a private repo\'s ticket off, and a public repo\'s PR an internal one\'s (#344)', () => {
+  setVisibility('acme/inner', 'internal')
+  pushedWork('reach-tickets', 'Reach tickets', ['ticket', 'acme/secret#62'], ['ticket', 'acme/inner#63'])
+  const internal = withVisibility('acme/billing', 'internal', () => rig(['pr', '--work', 'reach-tickets']))
+  assert.match(bodyOf('feat/reach-tickets'), /^Tickets: acme\/inner#63$/m)
+  assert.doesNotMatch(bodyOf('feat/reach-tickets'), /secret/)
+  assert.match(internal.out, leftOff('acme/secret#62', 'it is less visible than the PR'))
+  const pub = withVisibility('acme/billing', 'public', () => refresh('reach-tickets'))
+  assert.doesNotMatch(bodyOf('feat/reach-tickets'), /Tickets:|inner|secret/)
+  assert.match(pub.out, leftOff('acme/inner#63', 'it is less visible than the PR'))
+})
+
+test('a PR whose own repo GitHub will not say the visibility of leaves off every ticket but a public repo\'s (#344)', () => {
+  pushedWork('unknown-pr', 'Unknown PR', ['ticket', 'acme/open#61'], ['ticket', 'acme/secret#62'], ['ticket', 'PROJ-42'])
+  const r = withTrackers(ACME_JIRA, () => withVisibility('acme/billing', undefined, () => rig(['pr', '--work', 'unknown-pr'])))
+  assert.equal(r.code, 0, r.out)
+  const body = bodyOf('feat/unknown-pr')
+  assert.match(body, /^Tickets: acme\/open#61$/m)
+  assert.doesNotMatch(body, /secret|PROJ-42/)
+  for (const key of ['acme/secret#62', 'PROJ-42']) assert.match(r.out, leftOff(key, 'GitHub would not say how visible acme/billing is'), key)
+})
+
+test('a public repo\'s PR leaves off the ticket of the work\'s other, private repo, whose own PR names it (#344)', () => {
+  if (!fs.existsSync(bare('orders'))) publish('orders')
+  setVisibility('acme/orders', 'private')
+  pushedWork('public-and-private', 'Public and private', ['ticket', 'acme/orders#7'], ['attach', 'orders'])
+  const dest = worktree('public-and-private', 'orders')
+  fs.appendFileSync(path.join(dest, 'README.md'), 'public-and-private\n')
+  gitMust(dest, 'commit', '-qam', 'public-and-private')
+  gitMust(dest, 'push', '-q', '-u', 'origin', 'HEAD')
+  const r = withVisibility('acme/billing', 'public', () => rig(['pr', '--work', 'public-and-private']))
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(bodyOf('feat/public-and-private'), /orders/)
+  assert.match(r.out, leftOff('acme/orders#7', 'it is less visible than the PR'))
+  const orders = github().repos['acme/orders'].prs.find(pr => pr.branch === 'feat/public-and-private').body
+  assert.match(orders, /^Tickets: acme\/orders#7$/m)
+})
+
+test('a ticket whose repo GitHub will not say the visibility of is left off, and is no evidence the PR is stale (#344)', () => {
+  const r = withVisibility('acme/secret', undefined, () => refresh('mixed-tickets'))
+  assert.match(bodyOf('feat/mixed-tickets'), /^Tickets: acme\/open#61$/m)
+  assert.doesNotMatch(bodyOf('feat/mixed-tickets'), /secret/)
+  assert.match(r.out, leftOff('acme/secret#62', 'GitHub would not say how visible acme/secret is'))
+
+  // The PR names both again, and a lookup that fails now cannot say which body is right.
+  refresh('mixed-tickets')
+  const next = withVisibility('acme/secret', undefined, () => rig(['next', '--work', 'mixed-tickets']))
+  assert.doesNotMatch(next.out, /rig pr --refresh/)
+  assert.doesNotMatch(next.out, /left .* off the PR/, 'said by rig pr alone, never by the staleness check')
+})
+
+test('a PR that says neither body a ticket of unknown visibility allows is still offered the refresh (#344)', () => {
+  assert.equal(rig(['save', '--title', 'Mixed tickets, renamed', '--work', 'mixed-tickets']).code, 0)
+  const next = withVisibility('acme/secret', undefined, () => rig(['next', '--work', 'mixed-tickets']))
+  assert.match(next.out, /rig pr --refresh/)
+})
+
+test('a PR that names one of two tickets whose visibility GitHub then will not say is no evidence it is stale (#344)', () => {
+  setVisibility('acme/known', 'private')
+  setVisibility('acme/unsaid', undefined)
+  pushedWork('half-unknown', 'Half unknown', ['ticket', 'acme/known#64'], ['ticket', 'acme/unsaid#65'])
+  assert.equal(rig(['pr', '--work', 'half-unknown']).code, 0)
+  assert.match(bodyOf('feat/half-unknown'), /^Tickets: acme\/known#64$/m)
+  // acme/known stops answering too: the PR names one unknown ticket and not the other.
+  const next = withVisibility('acme/known', undefined, () => rig(['next', '--work', 'half-unknown']))
+  assert.doesNotMatch(next.out, /rig pr --refresh/)
+})
+
+test('a ticket another open work carries, in a public PR\'s own repo, is named rather than left off, and the PR is not stale (#344, #393)', () => {
+  assert.equal(rig(['new', 'public-carrier', '--title', 'Public carrier', '--type', 'feat', '--key', 'acme/billing#66']).code, 0)
+  pushedWork('public-shared', 'Public shared', ['ticket', 'acme/billing#66'])
+  const r = withVisibility('acme/billing', 'public', () => rig(['pr', '--work', 'public-shared']))
+  assert.equal(r.code, 0, r.out)
+  const body = bodyOf('feat/public-shared')
+  assert.match(body, /^Tickets: acme\/billing#66$/m)
+  assert.doesNotMatch(body, /Fixes/)
+  assert.doesNotMatch(r.out, /left .* off the PR/)
+  const next = withVisibility('acme/billing', 'public', () => rig(['next', '--work', 'public-shared']))
+  assert.doesNotMatch(next.out, /rig pr --refresh/)
 })
 
 // A repo's labels on GitHub, and a PR's: the two things that say which release a PR asks for.
