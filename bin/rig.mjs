@@ -5728,29 +5728,48 @@ function replanStage (cfg, work, branch, flags) {
 // it: at the moment of the cut the base is not in doubt, and it never needs recording.
 //
 // Fetched first, and cut from the newer copy of the base, as attempts are: a stage lands by a
-// merge on GitHub, so the work branch here is behind the one that holds it until a fetch.
+// merge on GitHub, so the work branch here is behind the one that holds it until a fetch. Where
+// the two copies have diverged, the copy here wins, as it did before rig fetched: the ordinary
+// reason is a stage rebased here and not force-pushed yet.
 function cutStageHere (cfg, work, branch) {
   const entry = worktreeHere(work, '--cut makes the branch in one repo')
   const { org, repo } = entry
   const t = trees(cfg)
   if (!t.refresh({ org, repo })) warn(`${repo}: could not fetch, so cutting from the copies this mirror last saw`)
-  const base = stageBase(cfg, work, entry, branch)
+  const below = stageBase(cfg, work, entry, branch)
+  const { base } = below
   const tip = newerTip(t, { org, repo, branch: base })
-  if (tip.diverged) die(`${repo}: ${base} here and on the remote have diverged; bring them together, then cut ${branch}`)
-  const failed = t.cutHere({ dir: entry.path, branch, base: tip.sha || base })
+  const sha = tip.sha || die(`${repo}: ${base} is in neither the mirror nor the remote; there is nothing to cut ${branch} on`)
+  if (tip.diverged) warn(`${repo}: ${base} here (${tip.local.slice(0, 7)}) and on the remote (${tip.remote.slice(0, 7)}) have diverged; cutting on the copy here`)
+  const missing = unheldBy(t, entry, below, sha)
+  if (missing) die(`${repo}: ${missing}`)
+  const failed = t.cutHere({ dir: entry.path, branch, base: sha })
   if (failed) die(`${repo}: could not cut ${branch} on ${base} — ${failed}`)
   return { repo, base }
 }
 
 // The copy of a branch to cut from: the remote's where this mirror's is behind it, and this
-// mirror's otherwise. `diverged` where neither copy holds the other, so a cut from either would
-// leave the other's commits out; `sha` null where neither copy exists.
+// mirror's otherwise, including where neither copy holds the other (`diverged`), so a cut from
+// either would leave the other's commits out. `sha` is null where neither copy exists.
 function newerTip (t, { org, repo, branch }) {
   const at = t.tips({ org, repo, branch })
   const both = at.local && at.remote && at.local !== at.remote
   const behind = both && t.ancestor({ org, repo, ancestor: at.local, of: at.remote })
   const diverged = Boolean(both && !behind && !t.ancestor({ org, repo, ancestor: at.remote, of: at.local }))
-  return { sha: behind ? at.remote : at.local || at.remote, diverged }
+  return { ...at, sha: behind ? at.remote : at.local || at.remote, diverged }
+}
+
+// Why a cut from `sha` would leave out a stage that merged on GitHub, or null. Such a stage is
+// one whose branch is gone and which the work branch here did not hold: GitHub said it merged,
+// so it is not cut on, and the base must hold it instead. A failed fetch is the usual reason it
+// does not; a PR merged into the stage below, rather than the work branch, is the other.
+function unheldBy (t, entry, below, sha) {
+  const { org, repo } = entry
+  const u = below.unheld.find(s => !s.shas.some(x => t.ancestor({ org, repo, ancestor: x, of: sha })))
+  if (!u) return null
+  return u.into === below.workBranch
+    ? `${u.branch} landed on GitHub but ${below.base} here does not hold it yet; fetch, then cut again`
+    : `${u.branch} merged into ${u.into} on GitHub and its branch is gone, but ${below.base} here does not hold it; fetch, or land ${u.into}, then cut again`
 }
 
 // The attached repo whose worktree the command runs in, or a refusal naming the ones it could be.
@@ -5763,13 +5782,42 @@ function worktreeHere (work, what) {
 }
 
 // What a stage is cut from in a repo: the top of the stack that repo carries, the stage itself
-// left out, else the work branch. A stage that has landed is left out too (hugoforte/rig#405):
-// its branch is usually deleted once its PR merges, and where it is not, the work branch holds
-// it and whatever else landed with it.
+// left out, else the work branch (hugoforte/rig#405).
+//
+// A stage whose PR merged in this repo is left out when the work branch holds it, by its PR's
+// head or merge commit or a copy of its branch, since the work branch then holds everything it
+// does; whether another repo merged it too is that repo's business. One the work branch does not
+// hold is still cut on while its branch exists, as one merged into the stage below rather than
+// the work branch is. One whose branch is gone as well is left out and returned in `unheld`, so
+// the cut can check that what it cuts from holds it.
+//
+// `top` is the stage the old rule cut on, the top of the stack landed or not, for `--keep`'s
+// check of attempts cut before the stage under them landed.
 function stageBase (cfg, work, entry, branch) {
+  const { org, repo } = entry
+  const t = trees(cfg)
   const carried = stackOf(work, branchRows(cfg, work))
-    .filter(st => st.branch !== branch && st.repos.includes(entry.repo) && !st.withdrawn && !st.landed)
-  return carried.length ? carried[carried.length - 1].branch : work.branch
+    .filter(st => st.branch !== branch && st.repos.includes(repo) && !st.withdrawn)
+  const workTip = newerTip(t, { org, repo, branch: work.branch }).sha
+  const held = sha => Boolean(workTip) && t.ancestor({ org, repo, ancestor: sha, of: workTip })
+  const open = []
+  const unheld = []
+  for (const st of carried) {
+    const pr = st.prs.find(p => p.repo === repo)
+    if (pr?.state !== 'MERGED') { open.push(st.branch); continue }
+    const copies = t.tips({ org, repo, branch: st.branch })
+    const shas = [pr.head, pr.merge].filter(Boolean)
+    if ([...shas, copies.local, copies.remote].filter(Boolean).some(held)) continue
+    if (copies.local || copies.remote) { open.push(st.branch); continue }
+    if (shas.length) unheld.push({ branch: st.branch, into: pr.base, shas })
+  }
+  const top = carried.at(-1)
+  return {
+    base: open.at(-1) || work.branch,
+    workBranch: work.branch,
+    unheld,
+    top: top ? { branch: top.branch, head: top.prs.find(p => p.repo === repo)?.head || null } : null,
+  }
 }
 
 // ---------------------------------------------------------------- attempts
@@ -5907,10 +5955,13 @@ function cutAttempts (cfg, work, branch, flags) {
     .filter(a => exists(a.dir) && branchIn(a.dir) !== a.name)
   if (occupied.length) die(`${occupied.map(a => a.folder).join(', ')} already ${occupied.length === 1 ? 'exists' : 'exist'} in the work folder and ${occupied.length === 1 ? 'is' : 'are'} not on ${occupied.map(a => a.name).join(', ')} — move ${occupied.length === 1 ? 'it' : 'them'} out of the way first`)
   const own = t.tips({ org, repo, branch })
-  const base = own.local || own.remote ? branch : stageBase(cfg, work, entry, branch)
+  const below = own.local || own.remote ? null : stageBase(cfg, work, entry, branch)
+  const base = below ? below.base : branch
   const tip = newerTip(t, { org, repo, branch: base })
   if (tip.diverged) die(`${repo}: ${base} here and on the remote have diverged — bring them together, then cut the attempts`)
   const from = tip.sha || die(`${repo}: ${base} is in neither the mirror nor the remote — there is nothing to cut the attempts from`)
+  const missing = below && unheldBy(t, entry, below, from)
+  if (missing) die(`${repo}: ${missing}`)
   if (!set) {
     set = { branch, count: 0, at: new Date().toISOString(), repos: [] }
     ;(work.attempts ||= []).push(set)
@@ -6150,14 +6201,20 @@ function keepAttempt (cfg, work, set, flags) {
     if (moved) problems.push(`${repo}: ${set.branch} has moved since attempt ${n} was cut, so ${w.tip.slice(0, 7)} is not a fast-forward of it`)
     // A stage nobody has started has no branch to have moved; what it sits on can have, and a
     // keep would then start the stage off a base the stack has left behind. What it sits on is
-    // what `--cut` would cut it on now, so a stage below that has landed since is the work
-    // branch, which its landing moved.
+    // what `--cut` would cut it on now. Where that is not the top of the stack, because the stage
+    // under the attempts has landed since they were cut, the landing moved the work branch, which
+    // is not that stage moving: the attempts must hold that stage instead, its branch where it
+    // still exists and its PR's head where it does not.
     if (!target.local && !target.remote) {
       const below = stageBase(cfg, work, w.entry, set.branch)
-      const base = t.tips({ org, repo, branch: below })
-      if ([base.local, base.remote].filter(Boolean).some(was => !t.ancestor({ org, repo, ancestor: was, of: w.tip }))) {
-        problems.push(`${repo}: ${below}, which ${set.branch} sits on, has moved since attempt ${n} was cut — bring the attempt up to date with it first`)
+      const holds = shas => shas.every(was => t.ancestor({ org, repo, ancestor: was, of: w.tip }))
+      const copies = b => { const c = t.tips({ org, repo, branch: b }); return [c.local, c.remote].filter(Boolean) }
+      let ok = holds(copies(below.base))
+      if (!ok && below.top && below.top.branch !== below.base) {
+        const was = copies(below.top.branch)
+        ok = holds(was.length ? was : [below.top.head].filter(Boolean))
       }
+      if (!ok) problems.push(`${repo}: ${below.base}, which ${set.branch} sits on, has moved since attempt ${n} was cut — bring the attempt up to date with it first`)
     }
     const on = exists(dir) && branchIn(dir) === set.branch
     if (on && uncommittedIn(dir)) problems.push(`${repo}: uncommitted changes on ${set.branch} — commit or stash them before it moves`)

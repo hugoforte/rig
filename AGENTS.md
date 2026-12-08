@@ -570,11 +570,16 @@ Three things to hold on to:
   There is no repo list to type, because the repos a stage touches are derived from where its
   branch is found — so a branch cut on a guess would be indistinguishable from one cut on
   purpose. Cut it yourself in your editor instead and rig finds it either way.
-- **What `--cut` cuts on.** The highest stage that repo carries which has neither landed nor
-  been withdrawn, else the work branch, which holds every stage that landed, whether or not
-  the stage's branch was deleted. It fetches first and cuts from the newer of the base's two
-  copies, since a stage lands by a merge on GitHub that the copy here has not seen. It refuses
-  while the two copies have diverged.
+- **What `--cut` cuts on.** The highest stage that repo carries, else the work branch. A stage
+  is left out when it was withdrawn, or when its PR merged in that repo and the work branch
+  holds it, since the work branch then holds every commit it has; another repo where it is
+  still open does not count. A merged stage the work branch does not hold, such as one merged
+  into the stage below, is still cut on while its branch exists. It fetches first and cuts
+  from the newer of the base's two copies, since a stage lands by a merge on GitHub that the
+  copy here has not seen. Where the two copies have diverged, as after a rebase not yet
+  force-pushed, it cuts on the copy here and says so. It refuses when the base is in neither
+  copy, and when a stage that merged and whose branch is gone is not in the base, which a
+  failed fetch causes: fetch, then cut again.
 - **The branch name is the stage's identity.** Same branch name in two repos means the same
   stage — that is the join. A stage exists only in the repos that carry its branch, so the
   chain is per repo while the stage list is per work.
@@ -674,7 +679,7 @@ rig attempt feat/schema --dropped "why"        # keep none of them
   - `--dropped` works on a stage withdrawn from the plan and on a closed work, so a set can always be ended. Nothing else does: a withdrawn stage is landed by no PR.
   - `--keep` and `--dropped` refuse while an attempt's folder is off its branch, such as mid-rebase, and while another worktree has an attempt's branch checked out.
   - A set ended on another machine leaves its folders here on their branches; `rig close` and `rig tidy` remove them, refusing only over what is uncommitted in them.
-- **A stage nobody has started** has no branch to have moved, so `--keep` checks what `--cut` would cut it on instead (the stage below it, or the work branch once that has landed) and refuses when that has moved since the cut.
+- **A stage nobody has started** has no branch to have moved, so `--keep` checks what `--cut` would cut it on instead and refuses when that has moved since the cut. Where the stage below has landed since, the landing moved the work branch, and `--keep` checks that the attempt holds the stage below instead (its branch, or its PR's head once the branch is gone).
 - **Two machines.** `--n` and `--keep` fetch first. Attempts are cut from the newer of the branch's two copies, and a keep takes an attempt's remote copy where it is ahead.
   - `rig detach` refuses a repo that carries an open set, here or in the mirror.
   - `rig restore` puts an attempt back only from a branch that exists, and never cuts one again. It names each attempt it could not put back, and why.
