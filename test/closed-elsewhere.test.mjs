@@ -215,9 +215,28 @@ test('tidy --dry-run names the ignored files a leftover would take with it (#301
 
   const r = rig(['tidy', '--dry-run'])
   assert.equal(r.code, 0, r.out)
-  assert.match(strip(r.out), /would clear ignored-left — closed on 2026-09-30\n[^\n]*billing: 2 ignored files would go with it, and nothing else holds them:\n\s+• \.env\.test\n\s+• \.notes\//)
+  assert.match(strip(r.out), /would clear ignored-left — closed on 2026-09-30\n[^\n]*billing: 1 ignored file and 1 folder would go with it, and nothing else holds them:\n\s+• \.env\.test\n\s+• \.notes\/\n/)
   assert.ok(fs.existsSync(path.join(dest, '.env.test')), 'a preview changes nothing')
 
   const cleared = rig(['tidy'])
-  assert.match(strip(cleared.out), /billing: 2 ignored files will go with it, and nothing else holds them:[\s\S]*cleared ignored-left/)
+  assert.match(strip(cleared.out), /billing: 1 ignored file and 1 folder go with it when it is removed, and nothing else holds them:[\s\S]*cleared ignored-left/)
+})
+
+// A skipped leftover is pointed at `rig close --force`, which would take its ignored files too, so
+// the skip names them as the clear does.
+test('tidy names the ignored files of a leftover it skips, beside the way to force it (#301)', () => {
+  const dest = closedElsewhere('ignored-skipped', 60)
+  fs.writeFileSync(path.join(dest, '.gitignore'), '.env.test\n')
+  gitMust(dest, 'add', '.gitignore')
+  gitMust(dest, 'commit', '-qm', 'ignore local state')
+  gitMust(dest, 'push', '-q')
+  fs.writeFileSync(path.join(dest, '.env.test'), 'SECRET=only-here\n')
+  fs.writeFileSync(path.join(dest, 'NOTES.md'), 'unsaved\n')
+
+  for (const args of [['tidy', '--dry-run'], ['tidy']]) {
+    const r = rig(args)
+    assert.match(strip(r.out), /skip(ped)? ignored-skipped — closed on 2026-09-30[\s\S]*`rig close --work ignored-skipped --force` to discard it\n[^\n]*billing: 1 ignored file would go with it, and nothing else holds it:\n\s+• \.env\.test\n/)
+  }
+  assert.ok(fs.existsSync(path.join(dest, '.env.test')), 'a skip changes nothing')
+  assert.equal(rig(['close', '--work', 'ignored-skipped', '--force']).code, 0)
 })

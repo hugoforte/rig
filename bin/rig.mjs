@@ -1338,14 +1338,21 @@ function effectiveIdentity (cfg, org) {
   return r.code === 0 && r.out ? { email: r.out, source: 'git' } : { email: null, source: 'none' }
 }
 
-function copySecrets (cfg, repo, dest) {
+// The secrets files `rig.local.json` has `attach` copy into a repo's worktree: each source, and
+// the path in the worktree it is copied to.
+function secretsOf (cfg, repo) {
   const spec = cfg.secrets?.[repo]
-  if (!spec) return { copied: 0, registered: false }
-  const items = Array.isArray(spec) ? spec : [spec]
+  if (!spec) return null
+  return (Array.isArray(spec) ? spec : [spec]).map(it => typeof it === 'string'
+    ? { from: it, to: path.basename(it) }
+    : { from: it.from, to: it.to || path.basename(it.from) })
+}
+
+function copySecrets (cfg, repo, dest) {
+  const items = secretsOf(cfg, repo)
+  if (!items) return { copied: 0, registered: false }
   let copied = 0
-  for (const it of items) {
-    const from = typeof it === 'string' ? it : it.from
-    const to = typeof it === 'string' ? path.basename(it) : (it.to || path.basename(it.from))
+  for (const { from, to } of items) {
     if (!exists(from)) { warn(`secrets source missing: ${from}`); continue }
     const target = path.join(dest, to)
     fs.mkdirSync(path.dirname(target), { recursive: true })
@@ -6351,7 +6358,7 @@ function removeWorktrees (cfg, work, { force }) {
   if (standingIn(workDir(cfg, work.id))) chdir(toolRoot())
   let removedAll = true
   for (const r of worktreesHere(cfg, work)) {
-    sayIgnoredIn(r)
+    sayIgnoredIn(cfg, r)
     const failed = trees(cfg).remove({ org: r.org, repo: r.repo, dir: r.dir, force })
     if (failed) { warn(`${r.name}: ${failed}`); removedAll = false }
     else step(`removed worktree ${r.name}`)
@@ -6370,39 +6377,66 @@ function worktreesHere (cfg, work) {
 // Folder names whose contents a setup or a build makes again, so that losing them with a worktree
 // loses nothing. A guess about what a rebuild brings back, not a fact rig can check: it is here so
 // that the ignored files a teardown names are the ones worth reading, not every dependency and
-// build output a project ignores. Matched as any segment of the path.
+// build output a project ignores. Only a folder git ignores whole is left out for its name, so a
+// `.env` in a tracked `bin/` is still named.
 const REBUILT_FOLDERS = new Set(['node_modules', 'dist', 'build', 'out', '.next', '.nuxt', '.turbo', 'target', 'bin', 'obj', 'coverage', '__pycache__', '.venv', 'venv', '.gradle'])
 
 // How many of a worktree's ignored files a teardown names before it counts the rest.
 const IGNORED_NAMED = 10
 
-// The files git ignores in a worktree that nothing rebuilds, which a teardown takes with it and
-// `git status` never shows: a `.env`, a sign-in state, scratch notes (hugoforte/rig#301). A folder
-// git ignores whole is one entry (`--directory`). Answers `{ paths }`, or `{ error }` when git
-// would not list them.
-function ignoredOnlyHere (dir) {
+// The files and folders git ignores in a worktree that nothing else holds, which a teardown takes
+// with it and `git status` never shows: a `.env`, a sign-in state, scratch notes
+// (hugoforte/rig#301). A folder whose contents git ignores whole is one entry, `dir/`
+// (`--directory`), and an empty one none. Left out: a folder a rebuild brings back, and a secrets
+// file still the same as the source `attach` copied it from. Dotfiles and folders come first, so a
+// secret is among the entries named rather than in the count of the rest. Submodules are not
+// looked into. Answers `{ paths }`, or `{ error }` when git would not list them.
+function ignoredOnlyHere (cfg, { repo, dir }) {
   let r
-  try { r = git(dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory') } catch (e) {
+  try {
+    // Past the 1 MiB spawnSync keeps by default, the call fails, and a big listing is the one
+    // most likely to hold something worth naming.
+    r = exec('git', ['-C', dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory'], { maxBuffer: 64 * 1024 * 1024 })
+  } catch (e) {
     if (!(e instanceof RigError)) throw e
     return { error: e.message }
   }
   if (r.code !== 0) return { error: r.err || `git exited ${r.code}` }
-  const rebuilt = p => p.split('/').some(part => REBUILT_FOLDERS.has(part))
-  return { paths: r.out.split('\0').filter(p => p && !rebuilt(p)) }
+  const rebuilt = p => p.endsWith('/') && REBUILT_FOLDERS.has(p.slice(0, -1).split('/').pop())
+  const copies = new Map((secretsOf(cfg, repo) || []).map(s => [path.normalize(s.to).split(path.sep).join('/'), s.from]))
+  const sameAsSource = p => {
+    if (!copies.has(p)) return false
+    try { return fs.readFileSync(copies.get(p)).equals(fs.readFileSync(path.join(dir, p))) } catch { return false }
+  }
+  const paths = r.out.split('\0').filter(p => p && !rebuilt(p) && !sameAsSource(p))
+  const first = p => p.endsWith('/') || p.split('/').some(part => part.startsWith('.'))
+  return { paths: [...paths.filter(first), ...paths.filter(p => !first(p))] }
 }
 
-// Named before the worktree goes, or, with `would`, by the preview of a teardown. Never refused on:
-// ignored files are mostly what a setup puts back, and the ones that are not are the user's to
-// copy out, which they can do only once they know. A worktree git cannot list carries on with one
-// line, since the listing is a courtesy and the teardown was asked for.
-function sayIgnoredIn ({ name, dir }, { would = false } = {}) {
-  const { paths, error } = ignoredOnlyHere(dir)
-  if (error) return warn(`${name}: could not list its ignored files (${error.split('\n')[0]}), so none are named`)
+// "2 ignored files and 1 folder", from the entries git gave, a folder ending in `/`.
+function ignoredCount (paths) {
+  const folders = paths.filter(p => p.endsWith('/')).length
+  const files = paths.length - folders
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+  if (!folders) return `${plural(files, 'ignored file')}`
+  if (!files) return `${plural(folders, 'ignored folder')}`
+  return `${plural(files, 'ignored file')} and ${plural(folders, 'folder')}`
+}
+
+// Named before the worktree goes, or, with `would`, by a preview or a skip that names the way to
+// force it. Never refused on: ignored files are mostly what a setup puts back, and the ones that
+// are not are the user's to copy out, which they can do only once they know. A worktree git
+// cannot list carries on with one line, since the listing is a courtesy and the teardown was asked
+// for.
+function sayIgnoredIn (cfg, r, { would = false } = {}) {
+  const { paths, error } = ignoredOnlyHere(cfg, r)
+  if (error) return warn(`${r.name}: could not list its ignored files (${error.split('\n')[0]}), so none are named`)
   if (!paths.length) return
-  const n = paths.length
-  warn(`${name}: ${n} ignored file${n === 1 ? '' : 's'} ${would ? 'would' : 'will'} go with it, and nothing else holds ${n === 1 ? 'it' : 'them'}:`)
+  const one = paths.length === 1
+  const goes = would ? 'would go with it' : `${one ? 'goes' : 'go'} with it when it is removed`
+  warn(`${r.name}: ${ignoredCount(paths)} ${goes}, and nothing else holds ${one ? 'it' : 'them'}:`)
   for (const p of paths.slice(0, IGNORED_NAMED)) say(`    ${C.dim('•')} ${p}`)
-  if (n > IGNORED_NAMED) say(`    … and ${n - IGNORED_NAMED} more`)
+  if (paths.length > IGNORED_NAMED) say(`    … and ${paths.length - IGNORED_NAMED} more`)
 }
 
 // What the work folder holds beyond the repos' worktrees that a teardown would take with it: an
@@ -6681,12 +6715,14 @@ cmds.tidy = ({ flags }) => {
       warn(`${dryRun ? 'would skip' : 'skipped'} ${work.id} — ${stoppedOn(work)}, but this machine has work that is nowhere else:`)
       for (const b of blockers) say(`    ${C.red('•')} ${b.message}`)
       say(C.dim(`    push or commit it, or \`rig close --work ${work.id}${data} --force\` to discard it`))
+      // The way past names a teardown, so what that teardown would take is named beside it.
+      for (const r of worktreesHere(cfg, work)) sayIgnoredIn(cfg, r, { would: true })
     } else if (cleared) ok(`cleared ${work.id} — ${stoppedOn(work)}`)
     else if (dryRun) {
       say(`  would clear ${work.id} — ${stoppedOn(work)}`)
       // The preview is the one look anyone takes before the teardown, so it names what the
       // teardown will name.
-      for (const r of worktreesHere(cfg, work)) sayIgnoredIn(r, { would: true })
+      for (const r of worktreesHere(cfg, work)) sayIgnoredIn(cfg, r, { would: true })
     }
     else { notCleared++; warn(`${work.id} is not fully cleared — see above`) }
   }

@@ -1043,7 +1043,17 @@ folder named for an attempt that is not on that attempt's branch. The close dele
 whole, and those would go with it, so the refusal names each one; move it out of the work folder,
 or `--force` past it (decision 215).
 
-**Ignored files are named, not refused on.** `git status` does not list what git ignores, so a worktree holding the only copy of a `.env`, a sign-in state under `.auth/` or scratch notes reads as clean. Before each worktree goes, `rig close` (with `--abandoned` or `--force` too), `rig tidy` and a close of a work closed elsewhere name its ignored files, ten at most and a count of the rest, leaving out anything under a folder a setup or a build makes again (`node_modules`, `dist`, `build`, `bin`, `.venv` and the like); `rig tidy --dry-run` names them as what would go. The teardown carries on, so pass the names to the user in so many words. A refusal would need `--force` past every project's dependencies, and which ignored files matter is a guess rig would be making (decision 236).
+**Ignored files are named, not refused on.** `git status` does not list what git ignores, so a
+worktree holding the only copy of a `.env`, a sign-in state under `.auth/` or scratch notes reads
+as clean. Before each worktree goes, `rig close` (with `--abandoned` or `--force` too), `rig tidy`
+and a close of a work closed elsewhere name its ignored files and folders, dotfiles and folders
+first, ten at most and a count of the rest. Left out: an ignored folder a setup or a build makes
+again (`node_modules/`, `dist/`, `build/`, `bin/`, `.venv/` and the like), and a secrets file
+still the same as the source `rig attach` copied it from. `rig tidy --dry-run` names them as what
+would go, and so does a `tidy` that skips a work, beside its `rig close --force`. Ignored files
+inside a submodule are not listed. The teardown carries on, so pass the names to the user in so
+many words. A refusal would need `--force` past every project's dependencies, and which ignored
+files matter is a guess rig would be making (decision 236).
 
 **Abandoning is a different answer, not a softer close.** `--abandoned` is for a work you
 stopped without finishing: an unmerged PR and unpushed commits are what that *looks like*, so
