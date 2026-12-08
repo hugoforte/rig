@@ -16,7 +16,7 @@ import path from 'node:path'
 import { strip, readJson } from './harness.mjs'
 import { billingInstall } from './billing-install.mjs'
 
-const { dataRoot, workRoot, rig, git, gitMust, github, setGithub, squashMergeAndDeleteBranch, bare, commitWork, cutStage, seedPr, worktree, record, cleanup } = billingInstall('rig-close-')
+const { dataRoot, workRoot, rig, git, gitMust, github, setGithub, squashMergeAndDeleteBranch, bare, commitWork, cutStage, seedPr, seedIssue, issueNumbered, worktree, record, cleanup } = billingInstall('rig-close-')
 
 after(cleanup)
 
@@ -115,8 +115,9 @@ test('a work with nothing attached closes, and `list` said so before it did', ()
 const mirror = repo => path.join(workRoot, '.mirrors', 'acme', `${repo}.git`)
 const hasBranch = (dir, branch) => git(dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).status === 0
 
-const landedWork = (id, number) => {
-  assert.equal(rig(['new', id, '--title', `${id} work`, '--type', 'feat', '--no-ticket']).code, 0)
+// `key` is the work's ticket, for the tests of what the close tells it; every other work declines one.
+const landedWork = (id, number, { key } = {}) => {
+  assert.equal(rig(['new', id, '--title', `${id} work`, '--type', 'feat', ...(key ? ['--key', key] : ['--no-ticket'])]).code, 0)
   assert.equal(rig(['attach', 'billing', '--work', id]).code, 0)
   const dest = worktree(id, 'billing')
   commitWork(dest, `${id}: the work`)
@@ -445,6 +446,41 @@ test('and it hedges the merged verdict the same way, which is the one that reads
     /all PRs merged, nothing uncommitted — safe to `rig close` \(stages not checked\)/)
   assert.match(closeVerdictFor(out, 'plain'),
     /all PRs merged, nothing uncommitted — safe to `rig close`\n/)
+})
+
+// ------------------------------------------------- a ticket two works carry
+
+// A follow-up fix that lands while the main work for the same ticket is still open must not close
+// the ticket under it (hugoforte/rig#393): the ticket closes when the last work carrying it does.
+// The main work holds the key with its owner and repo in another case, which GitHub reads as the
+// same issue.
+
+test('a landed work comments on a ticket another open work carries, leaves it open, and names that work (#393)', () => {
+  seedIssue(90, 'Shared ticket')
+  assert.equal(rig(['new', 'shared-main', '--title', 'Shared main', '--type', 'feat', '--key', 'Acme/Billing#90']).code, 0)
+  landedWork('shared-fix', 170, { key: 'acme/billing#90' })
+
+  const r = rig(['close', '--work', 'shared-fix'])
+  assert.equal(r.code, 0, r.out)
+  assert.ok(r.out.includes('left acme/billing#90 open: shared-main still carries it'), r.out)
+  assert.doesNotMatch(r.out, /closed acme\/billing#90/)
+  assert.equal(issueNumbered(90).state, 'OPEN')
+  assert.equal(issueNumbered(90).comments.length, 1)
+  assert.match(issueNumbered(90).comments[0], /^Closed by `rig close`\. The issue stays open, because shared-main still carries it\.\n\n- billing: https:\/\/github\.com\/acme\/billing\/pull\/170\n/)
+})
+
+test('once every other work carrying it is closed or abandoned, the last to land closes the ticket as before (#393)', () => {
+  // shared-fix is closed and still lists the ticket; shared-main is abandoned. Neither carries it now.
+  assert.equal(rig(['close', '--abandoned', '--work', 'shared-main']).code, 0)
+  assert.equal(issueNumbered(90).state, 'OPEN', 'an abandoned work never closes its ticket')
+  landedWork('shared-last', 171, { key: 'acme/billing#90' })
+
+  const r = rig(['close', '--work', 'shared-last'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /closed acme\/billing#90/)
+  assert.doesNotMatch(r.out, /still carries it/)
+  assert.equal(issueNumbered(90).state, 'CLOSED')
+  assert.match(issueNumbered(90).comments.at(-1), /^Closed by `rig close`\.\n\n- billing: https:\/\/github\.com\/acme\/billing\/pull\/171\n/)
 })
 
 // ------------------------------------------------- abandoning

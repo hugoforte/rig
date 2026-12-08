@@ -274,11 +274,13 @@ test('new with no repos names attach for a person before the interview for an ag
 })
 
 test('a GitHub --key is recorded but never reaches the branch name', () => {
-  const r = rig(['new', 't2', '--key', 'acme/platform#3', '--title', 'Keyed work'])
+  // A ticket no other work here carries: t2 stays open, and an open work holding a ticket keeps
+  // another work's close from closing it (#393).
+  const r = rig(['new', 't2', '--key', 'acme/platform#2', '--title', 'Keyed work'])
   assert.equal(r.code, 0, r.out)
   const record = readJson(path.join(dataRoot, 'work', 't2', 'work.json'))
   assert.equal(record.branch, 'feat/keyed-work')
-  assert.deepEqual(record.tickets, ['acme/platform#3'])
+  assert.deepEqual(record.tickets, ['acme/platform#2'])
 })
 
 test('a Jira --key is recorded and does reach the branch name', () => {

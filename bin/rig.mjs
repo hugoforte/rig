@@ -1680,9 +1680,30 @@ function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields: fiel
   die(`unknown tracker kind "${t.kind}" for ${t.org}`)
 }
 
+// Whether two keys name one ticket. GitHub reads `owner/repo` without case, so `Acme/Billing#7`
+// and `acme/billing#7` are one issue; any other key is compared exactly.
+const sameTicket = (a, b) => isGithubKey(a) && isGithubKey(b) ? a.toLowerCase() === b.toLowerCase() : a === b
+
+// Which other works in this work's data root still carry `key`: the ids of those not closed or
+// abandoned (no `closedAt`) that hold it among their own tickets or a stage's. A ticket two works
+// carry is delivered when the last of them lands, not the first (hugoforte/rig#393), so a close
+// asks this before it closes one. A record that will not read cannot be shown to carry the
+// ticket, and must not cost the close its write-back, so it is left out and named.
+function carriedElsewhere (cfg, work, key) {
+  const { works, unreadable } = readRecords(dataRoot(), id => loadWork(cfg, id))
+  sayUnreadable(unreadable)
+  const carries = w => [...(w.tickets || []), ...(w.stages || []).flatMap(st => st.tickets || [])]
+    .some(k => sameTicket(k, key))
+  return works.filter(w => w.id !== work.id && !w.closedAt && carries(w)).map(w => w.id)
+}
+
+// The clause a ticket left open for other works is told, and the close's line says.
+const stillCarry = ids => `${ids.join(', ')} still ${ids.length === 1 ? 'carries' : 'carry'} it`
+
 // On close, every ticket gets a comment with the PR links, in the tracker its org keeps
-// (`routeTicket`). GitHub tickets also close when every PR is merged; Jira and Linear tickets
-// never do: moving one is org workflow, not rig's. `states` covers every attached repo, missing
+// (`routeTicket`). GitHub tickets also close when every PR is merged, unless another open work
+// still carries the ticket (`carriedElsewhere`); Jira and Linear tickets never do: moving one is
+// org workflow, not rig's. `states` covers every attached repo, missing
 // worktrees included, and what it *means* is `workState`'s to say (decision 62): a ticket left
 // open and a `close` that refused now answer for the same reason, instead of each deriving
 // "merged" its own way.
@@ -1717,18 +1738,21 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
     : `Closed by \`${ranCmd}\`.${overridden}${merged ? '' : ` ${reason} The issue stays open.`}`
 
   // Per ticket, because whether the context doc may be linked is a question about the repo the
-  // ticket is in (`mayLink`).
-  const githubBody = link => [
-    opening,
+  // ticket is in (`mayLink`), and whether another work still carries it is a question about the key.
+  const githubBody = (link, keptBy) => [
+    `${opening}${keptBy.length ? ` The issue stays open, because ${stillCarry(keptBy)}.` : ''}`,
     ...(prs.length ? ['', ...prs] : []),
     ...contextDocLines(work.id, link),
   ].join('\n')
   for (const { key, tracker } of told.filter(t => t.tracker.closes)) {
     const [repo] = key.split('#')
-    const notCommented = trackerFailure(() => tracker.comment(key, githubBody(linkOrSay(repo))))
+    // Asked only of a ticket this close would otherwise close.
+    const keptBy = !abandoned && merged ? carriedElsewhere(cfg, work, key) : []
+    const notCommented = trackerFailure(() => tracker.comment(key, githubBody(linkOrSay(repo), keptBy)))
     if (notCommented) { warn(`${key}: could not comment (${notCommented})`); continue }
     if (abandoned) { step(`commented on ${key} (left open: abandoned)`); continue }
     if (!merged) { step(`commented on ${key} (left open: ${reason})`); continue }
+    if (keptBy.length) { step(`left ${key} open: ${stillCarry(keptBy)}`); continue }
     const notClosed = trackerFailure(() => tracker.close(key))
     if (notClosed) warn(`${key}: commented, but could not close (${notClosed})`)
     else step(`closed ${key}`)
@@ -1766,7 +1790,8 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
 // rather than by `ticketWriteBack` as well, with the work's PRs beside the slice's. It closes
 // only when every role would close it: each slice landed, and, for a work ticket, the work did
 // too (`landing`, the verdict `ticketWriteBack` reached). Otherwise the first thing that kept
-// it open is what the comment says.
+// it open is what the comment says. One that would close is still left open, and told why, while
+// another open work carries it (`carriedElsewhere`).
 function stageWriteBack (cfg, work, stages, { abandoned, landing = null }) {
   const slicesOf = new Map()
   for (const st of stages) {
@@ -1793,8 +1818,8 @@ function stageWriteBack (cfg, work, stages, { abandoned, landing = null }) {
     else if (abandoned) outcome = `${ran} The work was stopped without finishing, so the issue stays open.`
     else outcome = `${ran} ${landed}, but the work has not: ${landing.reason} The issue stays open.`
     const prs = [...new Set([...slices.flatMap(st => st.prs.map(pr => `- ${pr.repo}: ${pr.url}`)), ...(asWork ? landing.prs : [])])]
-    const body = link => [
-      outcome,
+    const body = (link, keptBy = []) => [
+      `${outcome}${keptBy.length ? ` The issue stays open, because ${stillCarry(keptBy)}.` : ''}`,
       '', ...slices.map(st => `Stage: \`${st.branch}\`${st.delivers ? ` — ${st.delivers}` : ''}`),
       ...(prs.length ? ['', ...prs] : []),
       ...contextDocLines(work.id, link),
@@ -1810,8 +1835,11 @@ function stageWriteBack (cfg, work, stages, { abandoned, landing = null }) {
       continue
     }
     const [repo] = key.split('#')
-    const notCommented = trackerFailure(() => tracker.comment(key, body(linkOrSay(repo))))
+    // A slice that landed closes its ticket only when no other open work carries it either.
+    const keptBy = closes ? carriedElsewhere(cfg, work, key) : []
+    const notCommented = trackerFailure(() => tracker.comment(key, body(linkOrSay(repo), keptBy)))
     if (notCommented) { warn(`${key}: could not comment (${notCommented})`); continue }
+    if (keptBy.length) { step(`left ${key} open: ${stillCarry(keptBy)}`); continue }
     if (!closes) {
       const why = stuck?.prUnknown && !stuck.withdrawn ? `GitHub would not say whether stage ${stuck.branch} landed`
         : stuck ? `stage ${stuck.branch} did not land` : abandoned ? 'abandoned' : landing.reason

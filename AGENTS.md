@@ -70,7 +70,9 @@ create alike (DESIGN.md decisions 145–146).
 
 No ticket wanted at all? `rig new <id> --title "..." --no-ticket` records the decision —
 `Tickets: none (declined)`, not a silent empty list. On `rig close`, every ticket gets a
-comment with the PR links; GitHub tickets also close when every PR is merged. Jira and Linear
+comment with the PR links; GitHub tickets also close when every PR is merged, unless another
+work in the data root that is not closed or abandoned still carries the ticket: then the comment
+and the close's line name that work, and the ticket closes with the last work that carries it. Jira and Linear
 tickets never auto-transition: that stays with you (`docs/adr/0001-jira-via-twg.md`).
 
 **The org's tracker says where a ticket is told, never the key's shape.** `rig.json` gives each
@@ -622,7 +624,7 @@ A stage's pull request merges into the work branch, never the default branch, so
 keyword never fires for it and a slice's ticket cannot close itself. `rig close` closes it when
 the slice landed, and comments and leaves it open when it did not. A ticket that is also the
 work's, or that two slices carry, gets one comment, and closes only when every role it holds
-would close it. Everything else is derived — whether
+would close it, and no other open work carries it as its own ticket or a stage's. Everything else is derived — whether
 it has started (does the branch exist), whether it is up for review (is there a PR), whether it
 landed (did it merge), which repos carry it, and where it sits in the stack (what it was cut
 from, read live). Order is **never stored**: a stored order is a second answer to a question the
@@ -980,6 +982,8 @@ its stack one PR at a time holds the same patches under new shas, so a copy the 
 not contain is compared by patch and by content: it goes when everything on it landed, and is
 kept otherwise, naming the first commit that did not. A close forced past a blocker, or
 abandoned, deletes no branch. Nothing else is ever auto-deleted.
+
+**A ticket another open work carries stays open.** Before closing a GitHub ticket, the work's own or a landed stage's, `rig close` looks for other works in the data root that are not closed or abandoned and carry the same ticket, as their own or a stage's (an `owner/repo` in another case is the same issue). If any do, it comments, says the issue stays open because those works still carry it, and prints `left owner/repo#123 open: work-b still carries it`. The ticket closes with the last work that carries it (decision 234).
 
 **A close ends the conversation; it does not start another.** When the user asks to close a
 work, run `rig close`, report what it did, and stop. Offer no lesson review, outcome, user-docs

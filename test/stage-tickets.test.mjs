@@ -38,6 +38,31 @@ test('a slice that landed closes its own ticket, at the one moment rig speaks', 
   assert.match(issueNumbered(7).comments[0], /\nContext doc: work\/ticketed\/context\.md in the rig data root$/)
 })
 
+test('a slice that landed leaves its ticket open while a slice of another open work carries it (#393)', () => {
+  // The other work holds the ticket on a stage it has only declared, which is carrying it all the same.
+  assert.equal(rig(['new', 'slice-rest', '--title', 'Slice rest', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['stage', 'feat/slice-rest-one', '--delivers', 'the rest', '--key', 'acme/billing#12', '--work', 'slice-rest']).code, 0)
+  assert.equal(rig(['new', 'slice-first', '--title', 'Slice first work', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'slice-first']).code, 0)
+  seedIssue(12, 'the shared slice')
+
+  const dest = worktree('slice-first', 'billing')
+  assert.equal(rig(['stage', 'feat/slice-first-one', '--delivers', 'the first part', '--key', 'acme/billing#12', '--cut', '--work', 'slice-first'], { cwd: dest }).code, 0)
+  commitWork(dest, 'the first part')
+  gitMust(dest, 'checkout', '-q', 'feat/slice-first-work')
+  gitMust(dest, 'merge', '-q', '--no-ff', '-m', 'merge the first part', 'feat/slice-first-one')
+  gitMust(dest, 'push', '-q', '-u', 'origin', 'HEAD')
+  seedPr({ branch: 'feat/slice-first-one', number: 13, state: 'MERGED', base: 'feat/slice-first-work', url: 'https://github.com/acme/billing/pull/13', mergedAt: '2026-09-19T10:00:00Z' })
+  seedPr({ branch: 'feat/slice-first-work', number: 14, state: 'MERGED', base: 'main', url: 'https://github.com/acme/billing/pull/14', mergedAt: '2026-09-19T11:00:00Z' })
+
+  const c = rig(['close', '--work', 'slice-first'])
+  assert.equal(c.code, 0, c.out)
+  assert.ok(c.out.includes('left acme/billing#12 open: slice-rest still carries it'), c.out)
+  assert.equal(issueNumbered(12).state, 'OPEN')
+  assert.equal(issueNumbered(12).comments.length, 1)
+  assert.match(issueNumbered(12).comments[0], /^The slice this was opened for landed in `feat\/slice-first-work`, and `rig close` ran on slice-first\. The issue stays open, because slice-rest still carries it\.\n/)
+})
+
 test('a public repo\'s tickets are told what landed without the private data root\'s link (#202)', () => {
   assert.equal(rig(['new', 'in-public', '--title', 'In public', '--type', 'feat', '--key', 'acme/billing#60']).code, 0)
   assert.equal(rig(['attach', 'billing', '--work', 'in-public']).code, 0)

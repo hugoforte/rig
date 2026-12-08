@@ -136,6 +136,7 @@ outset: pass `--stops` to `rig new`. `AGENTS.md`'s "Stops" lists them and says h
 records what it decided in their place.
 
 When the work is done, `rig close` comments on every ticket with the PR links, in the tracker
-its org keeps. GitHub tickets also close when every PR is merged. Jira and Linear tickets never
+its org keeps. GitHub tickets also close when every PR is merged, unless another open work still
+carries the ticket; then it closes with the last of them. Jira and Linear tickets never
 auto-close or transition: move it yourself once the comment lands. A ticket whose org tracks
 in none is passed over in one line.
