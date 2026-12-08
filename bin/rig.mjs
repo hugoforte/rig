@@ -1684,21 +1684,56 @@ function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields: fiel
 // and `acme/billing#7` are one issue; any other key is compared exactly.
 const sameTicket = (a, b) => isGithubKey(a) && isGithubKey(b) ? a.toLowerCase() === b.toLowerCase() : a === b
 
-// Which other works in this work's data root still carry `key`: the ids of those not closed or
-// abandoned (no `closedAt`) that hold it among their own tickets or a stage's. A ticket two works
-// carry is delivered when the last of them lands, not the first (hugoforte/rig#393), so a close
-// asks this before it closes one. A record that will not read cannot be shown to carry the
-// ticket, and must not cost the close its write-back, so it is left out and named.
-function carriedElsewhere (cfg, work, key) {
-  const { works, unreadable } = readRecords(dataRoot(), id => loadWork(cfg, id))
-  sayUnreadable(unreadable)
-  const carries = w => [...(w.tickets || []), ...(w.stages || []).flatMap(st => st.tickets || [])]
-    .some(k => sameTicket(k, key))
-  return works.filter(w => w.id !== work.id && !w.closedAt && carries(w)).map(w => w.id)
+// The tickets a work carries: its own and its stages', bar a withdrawn stage's, which is no
+// longer going to deliver anything (`closedByPr` passes over the same ones).
+const ticketsCarried = w => [
+  ...(w.tickets || []),
+  ...(w.stages || []).filter(st => !withdrawalOf(st)).flatMap(st => st.tickets || []),
+]
+
+// Which other works in this work's data root still carry a ticket. A ticket two works carry is
+// delivered when the last of them lands, not the first (hugoforte/rig#393), so a close asks this
+// before it closes one, and `rig pr` before it writes a `Fixes` line. Answers a lookup, key to
+// `{ ids, unknown }`: `ids` are the works with neither `closedAt` nor `abandonedAt` that carry the
+// key, and `unknown` the works whose record would not read, which may. Both sorted. The records
+// are read once, on the first question, and `onUnreadable` hears the ones that would not read
+// then, once, rather than once per ticket.
+function carriedElsewhere (cfg, work, { onUnreadable = () => {} } = {}) {
+  let read = null
+  const load = () => {
+    const unknown = []
+    const { works, unreadable } = readRecords(dataRoot(), id => {
+      try { return loadWork(cfg, id) } catch (e) { if (id !== work.id) unknown.push(id); throw e }
+    })
+    if (unreadable.length) onUnreadable(unreadable)
+    return { open: works.filter(w => w.id !== work.id && !w.closedAt && !w.abandonedAt), unknown: unknown.sort() }
+  }
+  return key => {
+    read ||= load()
+    const ids = read.open.filter(w => ticketsCarried(w).some(k => sameTicket(k, key))).map(w => w.id).sort()
+    return { ids, unknown: read.unknown }
+  }
 }
 
-// The clause a ticket left open for other works is told, and the close's line says.
+// Whether a ticket is kept open for another work: one that carries it, or one whose record would
+// not read and so may. Failing safe is the point: a ticket closed under an open work has to be
+// reopened by hand, and one left open is closed by that work's own close.
+const keptOpen = ({ ids, unknown }) => ids.length > 0 || unknown.length > 0
 const stillCarry = ids => `${ids.join(', ')} still ${ids.length === 1 ? 'carries' : 'carry'} it`
+// What the ticket is told. The works are named only where the context doc may be (`link`, from
+// `mayLink`): a work's id is the data root's to show, and a public repo's issue is no place for it.
+const keptClause = ({ ids }, link) => ` The issue stays open, because ${
+  !ids.length ? 'rig could not tell whether another open work still carries it'
+    : link ? stillCarry(ids)
+      : ids.length === 1 ? 'another open work still carries it' : 'other open works still carry it'}.`
+// What the close says, which always names them: it is said to the data root's own operator.
+const sayKeptOpen = (key, { ids, unknown }, suffix = '') => ids.length
+  ? step(`left ${key} open: ${stillCarry(ids)}${suffix}`)
+  : warn(`left ${key} open: could not tell whether ${unknown.join(', ')} ${unknown.length === 1 ? 'carries' : 'carry'} it${suffix}`)
+// The close's one line for the records the lookup could not read.
+const closeCarriers = (cfg, work) => carriedElsewhere(cfg, work, {
+  onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's GitHub tickets is unknown, and those stay open: ${records.join(', ')}`),
+})
 
 // On close, every ticket gets a comment with the PR links, in the tracker its org keeps
 // (`routeTicket`). GitHub tickets also close when every PR is merged, unless another open work
@@ -1715,9 +1750,11 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
     .map(key => ({ key, route: routeTicket(cfg, work, key) }))
     .filter(({ key, route }) => tellable(key, route))
     .map(t => ({ ...t, tracker: trackerProviders()[t.route.kind] }))
+  // Read once for every ticket this close tells, the work's and its stages' alike.
+  const carriers = closeCarriers(cfg, work)
   // A work that declined a ticket can still have slices that carry one, so the stages are
   // written back either way.
-  if (!keys.length) return stageWriteBack(cfg, work, stages, { abandoned })
+  if (!keys.length) return stageWriteBack(cfg, work, stages, { abandoned, carriers })
 
   // The same stack `close` refused on, so the comment that explains a forced close can name
   // the slice that never landed. Without it `workState` reached a second, kinder verdict here
@@ -1739,20 +1776,22 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
 
   // Per ticket, because whether the context doc may be linked is a question about the repo the
   // ticket is in (`mayLink`), and whether another work still carries it is a question about the key.
-  const githubBody = (link, keptBy) => [
-    `${opening}${keptBy.length ? ` The issue stays open, because ${stillCarry(keptBy)}.` : ''}`,
+  const githubBody = (link, kept) => [
+    `${opening}${kept ? keptClause(kept, link) : ''}`,
     ...(prs.length ? ['', ...prs] : []),
     ...contextDocLines(work.id, link),
   ].join('\n')
   for (const { key, tracker } of told.filter(t => t.tracker.closes)) {
     const [repo] = key.split('#')
+    const link = linkOrSay(repo)
     // Asked only of a ticket this close would otherwise close.
-    const keptBy = !abandoned && merged ? carriedElsewhere(cfg, work, key) : []
-    const notCommented = trackerFailure(() => tracker.comment(key, githubBody(linkOrSay(repo), keptBy)))
+    const found = !abandoned && merged ? carriers(key) : null
+    const kept = found && keptOpen(found) ? found : null
+    const notCommented = trackerFailure(() => tracker.comment(key, githubBody(link, kept)))
     if (notCommented) { warn(`${key}: could not comment (${notCommented})`); continue }
     if (abandoned) { step(`commented on ${key} (left open: abandoned)`); continue }
     if (!merged) { step(`commented on ${key} (left open: ${reason})`); continue }
-    if (keptBy.length) { step(`left ${key} open: ${stillCarry(keptBy)}`); continue }
+    if (kept) { sayKeptOpen(key, kept); continue }
     const notClosed = trackerFailure(() => tracker.close(key))
     if (notClosed) warn(`${key}: commented, but could not close (${notClosed})`)
     else step(`closed ${key}`)
@@ -1774,7 +1813,7 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
     else step(`commented on ${key}`)
   }
 
-  stageWriteBack(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs } })
+  stageWriteBack(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs }, carriers })
 }
 
 // A stage's own tickets, told what became of the slice they were opened for.
@@ -1791,8 +1830,8 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
 // only when every role would close it: each slice landed, and, for a work ticket, the work did
 // too (`landing`, the verdict `ticketWriteBack` reached). Otherwise the first thing that kept
 // it open is what the comment says. One that would close is still left open, and told why, while
-// another open work carries it (`carriedElsewhere`).
-function stageWriteBack (cfg, work, stages, { abandoned, landing = null }) {
+// another open work carries it (`carriers`, the lookup `ticketWriteBack` read).
+function stageWriteBack (cfg, work, stages, { abandoned, landing = null, carriers }) {
   const slicesOf = new Map()
   for (const st of stages) {
     for (const key of st.tickets || []) {
@@ -1818,8 +1857,8 @@ function stageWriteBack (cfg, work, stages, { abandoned, landing = null }) {
     else if (abandoned) outcome = `${ran} The work was stopped without finishing, so the issue stays open.`
     else outcome = `${ran} ${landed}, but the work has not: ${landing.reason} The issue stays open.`
     const prs = [...new Set([...slices.flatMap(st => st.prs.map(pr => `- ${pr.repo}: ${pr.url}`)), ...(asWork ? landing.prs : [])])]
-    const body = (link, keptBy = []) => [
-      `${outcome}${keptBy.length ? ` The issue stays open, because ${stillCarry(keptBy)}.` : ''}`,
+    const body = (link, kept = null) => [
+      `${outcome}${kept ? keptClause(kept, link) : ''}`,
       '', ...slices.map(st => `Stage: \`${st.branch}\`${st.delivers ? ` — ${st.delivers}` : ''}`),
       ...(prs.length ? ['', ...prs] : []),
       ...contextDocLines(work.id, link),
@@ -1836,10 +1875,11 @@ function stageWriteBack (cfg, work, stages, { abandoned, landing = null }) {
     }
     const [repo] = key.split('#')
     // A slice that landed closes its ticket only when no other open work carries it either.
-    const keptBy = closes ? carriedElsewhere(cfg, work, key) : []
-    const notCommented = trackerFailure(() => tracker.comment(key, body(linkOrSay(repo), keptBy)))
+    const found = closes ? carriers(key) : null
+    const kept = found && keptOpen(found) ? found : null
+    const notCommented = trackerFailure(() => tracker.comment(key, body(linkOrSay(repo), kept)))
     if (notCommented) { warn(`${key}: could not comment (${notCommented})`); continue }
-    if (keptBy.length) { step(`left ${key} open: ${stillCarry(keptBy)}`); continue }
+    if (kept) { sayKeptOpen(key, kept, ` (stage ${names})`); continue }
     if (!closes) {
       const why = stuck?.prUnknown && !stuck.withdrawn ? `GitHub would not say whether stage ${stuck.branch} landed`
         : stuck ? `stage ${stuck.branch} did not land` : abandoned ? 'abandoned' : landing.reason
@@ -4413,7 +4453,7 @@ cmds.next = ({ flags }) => {
         if (r.pr?.state !== 'OPEN') return false
         const spec = repoSpec(work.repos[i])
         const link = mayLink(spec)
-        return link !== null && !prSaysRecord(r.pr, prText(work, stack, { spec, link, number: r.pr.number }))
+        return link !== null && !prSaysRecord(r.pr, prText(cfg, work, stack, { spec, link, number: r.pr.number }))
       }).map(r => r.repo),
     pages: work.closedAt ? [] : pagesForNext(cfg, work, repos, states, stack),
     replaced: replacedStages(cfg, work, stack),
@@ -4543,10 +4583,10 @@ const pullRequestProse = id => (exists(contextFile(id)) ? pullRequestSaid(readTe
 //
 // Written for one repo, `spec`: which tickets its merge closes, and whether the context doc may
 // be linked from it (`link`, from `mayLink`), are both questions about that repo.
-function prBody (work, stack, { spec, link, number }) {
+function prBody (cfg, work, stack, { spec, link, number }) {
   const lines = []
   if (work.title) lines.push(work.title, '')
-  const fixes = closedByPr(work, stack, spec)
+  const fixes = closedByPr(cfg, work, stack, spec)
   const named = (work.tickets || []).filter(k => !fixes.includes(k))
   if (fixes.length || named.length) {
     lines.push(...fixes.map(k => `Fixes ${k}`), ...(named.length ? [`Tickets: ${named.join(', ')}`] : []), '')
@@ -4578,13 +4618,18 @@ function prBody (work, stack, { spec, link, number }) {
 // key merges into the work branch, where no keyword fires, and a work ticket that is also the
 // key of a withdrawn slice is told why at `rig close` and left open (decision 126). None at all
 // while a declared slice has not landed: merging then is not the work landing either, and
-// `rig next` offers the refresh that adds them once every slice is in.
-function closedByPr (work, stack, spec) {
+// `rig next` offers the refresh that adds them once every slice is in. Nor a ticket another open
+// work carries, or may (`carriedElsewhere`): GitHub would close it at the merge, under that work,
+// which `rig close` leaves open for the same reason (hugoforte/rig#393). The records are read
+// only for a ticket that would get a line, and one that would not read is not said here: `rig
+// doctor` names it, and this runs for every `rig next`.
+function closedByPr (cfg, work, stack, spec) {
   if (work.repos.length !== 1) return []
   if (stack.some(st => !st.landed && !st.withdrawn)) return []
   const withdrawn = work.stages.filter(withdrawalOf).flatMap(st => st.tickets || [])
+  const carriers = carriedElsewhere(cfg, work)
   return (work.tickets || []).filter(k => isGithubKey(k) && !withdrawn.includes(k) &&
-    k.split('#')[0].toLowerCase() === spec.toLowerCase())
+    k.split('#')[0].toLowerCase() === spec.toLowerCase() && !keptOpen(carriers(k)))
 }
 
 const repoSpec = entry => `${entry.org}/${entry.repo}`
@@ -4592,7 +4637,7 @@ const repoSpec = entry => `${entry.org}/${entry.repo}`
 // Everything `rig pr` writes into one repo's pull request, rendered from the record as it
 // stands. The one renderer for opening a PR, refreshing it, and asking whether an open one has
 // gone stale, so the three cannot disagree about what the PR should say.
-const prText = (work, stack, { spec, link, number }) => ({ title: work.title || work.id, body: prBody(work, stack, { spec, link, number }) })
+const prText = (cfg, work, stack, { spec, link, number }) => ({ title: work.title || work.id, body: prBody(cfg, work, stack, { spec, link, number }) })
 
 // Which release a work PR asks for, and why — "a minor release (the branch prefix `feat/`)" —
 // as the `version` check's own `bumpFor` reads it (decision 130). Null on a repo that does not
@@ -4628,7 +4673,7 @@ cmds.pr = ({ flags }) => {
   if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'}`)
 
   const stack = work.stages.length ? stackOf(work, branchRows(cfg, work)) : []
-  if (flags.refresh) return refreshPrs(work, stack)
+  if (flags.refresh) return refreshPrs(cfg, work, stack)
   // A body is public and GitHub keeps its edit history, so a stage table that would say "PR
   // state unknown" is not published (decision 171). Asked once, before anything is fetched.
   const unknown = unknownStages(stack).map(st => st.branch)
@@ -4670,7 +4715,7 @@ cmds.pr = ({ flags }) => {
     if (verified && (forThisPr || ['stale', 'elsewhere', 'unverified'].includes(verified.state))) step(`${entry.repo}: no check has passed at this patch — \`rig check ${entry.repo} --run\``)
     if (verified?.state === 'unknown') step(`${entry.repo}: could not tell whether a check passed at this patch (${verified.error})`)
     const spec = repoSpec(entry)
-    const text = prText(work, stack, { spec, link: linkOrSay(spec) })
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec) })
     let made = null
     const failed = trackerFailure(() => { made = github().createPr(entry.org, entry.repo, { branch: work.branch, base, ...text }) })
     if (failed) { warn(`${entry.repo}: could not open a PR (${failed})`); continue }
@@ -5101,7 +5146,7 @@ function sayStanding (cfg, entry, branch, base) {
 // left alone, and a refresh never opens one. A stage GitHub would not answer for renders as
 // "PR state unknown", so nothing is refreshed until it does, rather than writing that over a
 // table that was right.
-function refreshPrs (work, stack) {
+function refreshPrs (cfg, work, stack) {
   const unknown = unknownStages(stack).map(st => st.branch)
   if (unknown.length) return warn(`GitHub would not say what became of ${unknown.join(', ')} — nothing refreshed`)
   for (const entry of work.repos) {
@@ -5109,7 +5154,7 @@ function refreshPrs (work, stack) {
     if (prError) { warn(`${entry.repo}: GitHub would not say whether a PR is open (${prError}) — nothing refreshed`); continue }
     if (pr?.state !== 'OPEN') { step(`${entry.repo}: no open PR — nothing to refresh`); continue }
     const spec = repoSpec(entry)
-    const text = prText(work, stack, { spec, link: linkOrSay(spec), number: pr.number })
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), number: pr.number })
     if (prSaysRecord(pr, text)) { step(`${entry.repo}: PR #${pr.number} is already up to date`); continue }
     const failed = trackerFailure(() => github().editPr(entry.org, entry.repo, pr.number, text))
     if (failed) { warn(`${entry.repo}: could not refresh PR #${pr.number} (${failed})`); continue }
@@ -6363,8 +6408,9 @@ function closeHere (cfg, work, flags) {
 }
 
 // The work's PRs that landed, one `{ repo, number }` a repo, when `reopen` refuses a closed work
-// because it landed, else null. Only a close neither forced nor abandoned closes the tickets and
-// deletes the branches, and it does that only once every PR merged; an abandoned or forced
+// because it landed, else null. Only a close neither forced nor abandoned closes the tickets (or
+// leaves one open for another work that carries it) and deletes the branches, and it does that
+// only once every PR merged; an abandoned or forced
 // close of a work whose PRs all merged touched neither, and reopens. A stored PR is a merged
 // one's terminal facts (decision 60). `ask` answers for a repo the record holds none for.
 function landedPrs (work, ask = () => null) {
@@ -6379,7 +6425,8 @@ function landedPrs (work, ask = () => null) {
 // A close or an abandon undone, for one made by mistake (DESIGN.md decision 219): the record
 // back to open, with what the close recorded kept in `reopened`; the folder rebuilt the way
 // `restore` rebuilds one; and every ticket told. A work that landed is refused, since its close
-// closed the tickets and deleted the branches, so there is nothing left to reopen into.
+// closed its tickets, or left one open for another work that carries it, and deleted the
+// branches, so there is nothing left to reopen into.
 cmds.reopen = ({ flags, positional }) => {
   const cfg = config()
   const work = loadWork(cfg, findWorkId(cfg, positional[0] || flags.work))

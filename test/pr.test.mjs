@@ -434,6 +434,14 @@ test('a work ticket whose slice was withdrawn is named, never closed by the merg
   assert.doesNotMatch(body, /Fixes/)
 })
 
+test('a ticket another open work carries is named, never closed by the merge (#393)', () => {
+  // GitHub would close it at the merge, under the other work, which is what `rig close` refuses to do.
+  assert.equal(rig(['new', 'fixes-carrier', '--title', 'Fixes carrier', '--type', 'feat', '--key', 'acme/billing#45']).code, 0)
+  pushedWork('shared-fixes', 'Shared fixes', ['ticket', 'acme/billing#45'], ['ticket', 'acme/billing#46'])
+  assert.equal(rig(['pr', '--work', 'shared-fixes']).code, 0)
+  assert.match(bodyOf('feat/shared-fixes'), /^Shared fixes\n\nFixes acme\/billing#46\nTickets: acme\/billing#45\n/)
+})
+
 test('no ticket is closed by the merge while a declared slice has not landed (#202)', () => {
   pushedWork('unlanded', 'Unlanded', ['ticket', 'acme/billing#50'],
     ['stage', 'feat/unlanded-two', '--delivers', 'the rest'])

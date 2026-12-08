@@ -16,7 +16,7 @@ import path from 'node:path'
 import { strip, readJson } from './harness.mjs'
 import { billingInstall } from './billing-install.mjs'
 
-const { dataRoot, workRoot, rig, git, gitMust, github, setGithub, squashMergeAndDeleteBranch, bare, commitWork, cutStage, seedPr, seedIssue, issueNumbered, worktree, record, cleanup } = billingInstall('rig-close-')
+const { dataRoot, workRoot, rig, git, gitMust, github, setGithub, squashMergeAndDeleteBranch, bare, commitWork, cutStage, seedPr, seedIssue, issueNumbered, withVisibility, worktree, record, cleanup } = billingInstall('rig-close-')
 
 after(cleanup)
 
@@ -470,17 +470,113 @@ test('a landed work comments on a ticket another open work carries, leaves it op
 })
 
 test('once every other work carrying it is closed or abandoned, the last to land closes the ticket as before (#393)', () => {
-  // shared-fix is closed and still lists the ticket; shared-main is abandoned. Neither carries it now.
-  assert.equal(rig(['close', '--abandoned', '--work', 'shared-main']).code, 0)
-  assert.equal(issueNumbered(90).state, 'OPEN', 'an abandoned work never closes its ticket')
-  landedWork('shared-last', 171, { key: 'acme/billing#90' })
+  // One carrier closed with nothing attached, which leaves the ticket open, and one abandoned:
+  // both still list the ticket, and neither carries it now.
+  seedIssue(91, 'Ticket outlived')
+  for (const id of ['outlived-closed', 'outlived-abandoned']) {
+    assert.equal(rig(['new', id, '--title', id, '--type', 'feat', '--key', 'acme/billing#91']).code, 0)
+  }
+  assert.equal(rig(['close', '--work', 'outlived-closed']).code, 0)
+  assert.equal(rig(['close', '--abandoned', '--work', 'outlived-abandoned']).code, 0)
+  assert.equal(issueNumbered(91).state, 'OPEN', 'neither close could close it')
+  landedWork('outlived-last', 171, { key: 'acme/billing#91' })
 
-  const r = rig(['close', '--work', 'shared-last'])
+  const r = rig(['close', '--work', 'outlived-last'])
   assert.equal(r.code, 0, r.out)
-  assert.match(r.out, /closed acme\/billing#90/)
+  assert.match(r.out, /closed acme\/billing#91/)
   assert.doesNotMatch(r.out, /still carries it/)
-  assert.equal(issueNumbered(90).state, 'CLOSED')
-  assert.match(issueNumbered(90).comments.at(-1), /^Closed by `rig close`\.\n\n- billing: https:\/\/github\.com\/acme\/billing\/pull\/171\n/)
+  assert.equal(issueNumbered(91).state, 'CLOSED')
+  assert.match(issueNumbered(91).comments.at(-1), /^Closed by `rig close`\.\n\n- billing: https:\/\/github\.com\/acme\/billing\/pull\/171\n/)
+})
+
+test('a record that says it was abandoned carries nothing, even with no closedAt beside it (#393)', () => {
+  // Only reachable by editing a record by hand, as doctor's contradiction is.
+  seedIssue(92, 'Abandoned alone')
+  assert.equal(rig(['new', 'abandoned-alone', '--title', 'Abandoned alone', '--type', 'feat', '--key', 'acme/billing#92']).code, 0)
+  assert.equal(rig(['close', '--abandoned', '--work', 'abandoned-alone']).code, 0)
+  const f = path.join(dataRoot, 'work', 'abandoned-alone', 'work.json')
+  const w = readJson(f)
+  delete w.closedAt
+  fs.writeFileSync(f, JSON.stringify(w, null, 2))
+  landedWork('after-abandoned', 172, { key: 'acme/billing#92' })
+
+  const r = rig(['close', '--work', 'after-abandoned'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /closed acme\/billing#92/)
+  assert.equal(issueNumbered(92).state, 'CLOSED')
+})
+
+test('two works that carry it are both named, in order, and the verb agrees (#393)', () => {
+  seedIssue(93, 'Carried twice')
+  for (const id of ['pair-b', 'pair-a']) {
+    assert.equal(rig(['new', id, '--title', id, '--type', 'feat', '--key', 'acme/billing#93']).code, 0)
+  }
+  landedWork('pair-fix', 173, { key: 'acme/billing#93' })
+
+  const r = rig(['close', '--work', 'pair-fix'])
+  assert.equal(r.code, 0, r.out)
+  assert.ok(r.out.includes('left acme/billing#93 open: pair-a, pair-b still carry it'), r.out)
+  assert.equal(issueNumbered(93).state, 'OPEN')
+  assert.match(issueNumbered(93).comments[0], /^Closed by `rig close`\. The issue stays open, because pair-a, pair-b still carry it\.\n/)
+})
+
+test('a work ticket another open work carries as a stage\'s ticket is left open, naming that work (#393)', () => {
+  seedIssue(94, 'Carried by a stage')
+  assert.equal(rig(['new', 'stage-carrier', '--title', 'Stage carrier', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['stage', 'feat/stage-carrier-one', '--delivers', 'the rest', '--key', 'acme/billing#94', '--work', 'stage-carrier']).code, 0)
+  landedWork('carried-by-stage', 174, { key: 'acme/billing#94' })
+
+  const r = rig(['close', '--work', 'carried-by-stage'])
+  assert.equal(r.code, 0, r.out)
+  assert.ok(r.out.includes('left acme/billing#94 open: stage-carrier still carries it'), r.out)
+  assert.equal(issueNumbered(94).state, 'OPEN')
+})
+
+test('a stage withdrawn from another open work carries its ticket no longer, so the ticket closes (#393)', () => {
+  seedIssue(95, 'Withdrawn carrier')
+  assert.equal(rig(['new', 'withdrawn-carrier', '--title', 'Withdrawn carrier', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['stage', 'feat/withdrawn-carrier-one', '--delivers', 'the part', '--key', 'acme/billing#95', '--work', 'withdrawn-carrier']).code, 0)
+  assert.equal(rig(['stage', 'feat/withdrawn-carrier-one', '--dropped', 'not needed', '--work', 'withdrawn-carrier']).code, 0)
+  landedWork('past-withdrawn', 175, { key: 'acme/billing#95' })
+
+  const r = rig(['close', '--work', 'past-withdrawn'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /closed acme\/billing#95/)
+  assert.equal(issueNumbered(95).state, 'CLOSED')
+})
+
+test('a record that will not read keeps the ticket open, and the close says which and why, once (#393)', () => {
+  seedIssue(96, 'Beside an unreadable record')
+  assert.equal(rig(['new', 'mangled', '--title', 'Mangled', '--type', 'feat', '--no-ticket']).code, 0)
+  landedWork('beside-unreadable', 176, { key: 'acme/billing#96' })
+  const f = path.join(dataRoot, 'work', 'mangled', 'work.json')
+  const was = fs.readFileSync(f, 'utf8')
+  fs.writeFileSync(f, '{ not json')
+  let r
+  try { r = rig(['close', '--work', 'beside-unreadable']) } finally { fs.writeFileSync(f, was) }
+
+  assert.equal(r.code, 0, r.out)
+  const out = strip(r.out)
+  assert.match(out, /1 work record could not be read, so whether it carries this work's GitHub tickets is unknown, and those stay open: mangled \(/)
+  assert.equal(out.match(/could not be read/g).length, 1, out)
+  assert.ok(out.includes('left acme/billing#96 open: could not tell whether mangled carries it'), out)
+  assert.equal(issueNumbered(96).state, 'OPEN')
+  assert.match(issueNumbered(96).comments[0], /^Closed by `rig close`\. The issue stays open, because rig could not tell whether another open work still carries it\.\n/)
+  assert.doesNotMatch(issueNumbered(96).comments[0], /mangled/)
+})
+
+test('a public repo\'s ticket is told another work carries it, without naming the work (#393)', () => {
+  seedIssue(97, 'Public and shared')
+  assert.equal(rig(['new', 'public-carrier', '--title', 'Public carrier', '--type', 'feat', '--key', 'acme/billing#97']).code, 0)
+  landedWork('public-fix', 177, { key: 'acme/billing#97' })
+
+  const r = withVisibility('acme/billing', 'public', () => rig(['close', '--work', 'public-fix']))
+  assert.equal(r.code, 0, r.out)
+  assert.ok(r.out.includes('left acme/billing#97 open: public-carrier still carries it'), 'the operator is told which')
+  assert.equal(issueNumbered(97).state, 'OPEN')
+  const [comment] = issueNumbered(97).comments
+  assert.match(comment, /^Closed by `rig close`\. The issue stays open, because another open work still carries it\.\n/)
+  assert.doesNotMatch(comment, /public-carrier|Context doc/)
 })
 
 // ------------------------------------------------- abandoning

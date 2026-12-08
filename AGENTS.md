@@ -71,8 +71,8 @@ create alike (DESIGN.md decisions 145–146).
 No ticket wanted at all? `rig new <id> --title "..." --no-ticket` records the decision —
 `Tickets: none (declined)`, not a silent empty list. On `rig close`, every ticket gets a
 comment with the PR links; GitHub tickets also close when every PR is merged, unless another
-work in the data root that is not closed or abandoned still carries the ticket: then the comment
-and the close's line name that work, and the ticket closes with the last work that carries it. Jira and Linear
+open work in the data root still carries the ticket (see "Closing"): it closes when a work that
+lands is the last open one carrying it. Jira and Linear
 tickets never auto-transition: that stays with you (`docs/adr/0001-jira-via-twg.md`).
 
 **The org's tracker says where a ticket is told, never the key's shape.** `rig.json` gives each
@@ -805,7 +805,8 @@ history. A visibility GitHub would not say leaves the link out, with one dim lin
 a data root hosted anywhere but GitHub is never linked.
 The same rule holds for `rig close`'s comments on GitHub tickets and for the issue `rig new
 --ticket` opens; Jira comments keep the link. In a work of **one** repo, each of the work's own
-GitHub tickets in that repo gets a `Fixes` line, since merging that PR is the work landing; every
+GitHub tickets in that repo gets a `Fixes` line, since merging that PR is the work landing,
+unless another open work carries it too; every
 other ticket is named on the `Tickets:` line and closed by `rig close`.
 
 **It says which release the PR asks for.** On a repo that releases the way rig does, by a bump
@@ -983,7 +984,17 @@ not contain is compared by patch and by content: it goes when everything on it l
 kept otherwise, naming the first commit that did not. A close forced past a blocker, or
 abandoned, deletes no branch. Nothing else is ever auto-deleted.
 
-**A ticket another open work carries stays open.** Before closing a GitHub ticket, the work's own or a landed stage's, `rig close` looks for other works in the data root that are not closed or abandoned and carry the same ticket, as their own or a stage's (an `owner/repo` in another case is the same issue). If any do, it comments, says the issue stays open because those works still carry it, and prints `left owner/repo#123 open: work-b still carries it`. The ticket closes with the last work that carries it (decision 234).
+**A ticket another open work carries stays open.** Before closing a GitHub ticket, the work's
+own or a landed stage's, `rig close` looks for the other works in the data root that are
+neither closed nor abandoned and carry it, as their own ticket or a stage's that was not
+withdrawn (an `owner/repo` in another case is the same issue). If any do, it comments that the
+issue stays open because another open work still carries it, naming those works only where the
+comment may link the context doc, and prints `left owner/repo#123 open: work-b still carries
+it`. A record that will not read may carry it, so the ticket stays open then too, and the close
+says which record. The ticket closes when a work that lands is the last open one carrying it; a
+carrier that ends without landing (abandoned, forced, or its ticket removed) closes nothing, so
+close the ticket by hand then. `rig pr` leaves the `Fixes` line out for such a ticket and names
+it on the `Tickets:` line instead, since GitHub would close it at the merge (decision 234).
 
 **A close ends the conversation; it does not start another.** When the user asks to close a
 work, run `rig close`, report what it did, and stop. Offer no lesson review, outcome, user-docs
@@ -1048,7 +1059,8 @@ ticket. It puts the record back to open, keeping what the close recorded in `reo
 worktrees back the way `rig restore` does, reopens a set of attempts the close dropped, and tells
 every ticket the work and its stages hold that the work is open again. It reopens no ticket and no
 pull request. A work that landed — every PR merged, and closed neither forced nor abandoned — is
-refused, because that close closed its tickets and deleted its branches; a PR the close failed to
+refused, because that close closed its tickets, or left one open for another work that carries
+it, and deleted its branches; a PR the close failed to
 record is asked of GitHub. Another data root holding the work open refuses it too. `rig next` never offers it: only the person who knows the close
 was a mistake can say so (DESIGN.md decision 219).
 

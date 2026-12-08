@@ -57,7 +57,7 @@ test('a slice that landed leaves its ticket open while a slice of another open w
 
   const c = rig(['close', '--work', 'slice-first'])
   assert.equal(c.code, 0, c.out)
-  assert.ok(c.out.includes('left acme/billing#12 open: slice-rest still carries it'), c.out)
+  assert.ok(c.out.includes('left acme/billing#12 open: slice-rest still carries it (stage feat/slice-first-one)'), c.out)
   assert.equal(issueNumbered(12).state, 'OPEN')
   assert.equal(issueNumbered(12).comments.length, 1)
   assert.match(issueNumbered(12).comments[0], /^The slice this was opened for landed in `feat\/slice-first-work`, and `rig close` ran on slice-first\. The issue stays open, because slice-rest still carries it\.\n/)
@@ -318,4 +318,16 @@ test('a Jira ticket that is the work\'s and a slice\'s is told once too, and nev
   const { comments } = jiraIssue('PROJ-80')
   assert.equal(comments.length, 1)
   assert.match(comments[0], /^The slice this was opened for landed[\s\S]*pull\/82\n[\s\S]*rig does not transition Jira tickets/)
+})
+
+test('a Jira ticket another open work carries is told just as before, since rig never closes one (#393)', () => {
+  assert.equal(rig(['new', 'jira-carrier', '--title', 'Jira carrier', '--type', 'feat', '--key', 'PROJ-83']).code, 0)
+  bothRoles({ id: 'jira-shared', jira: 'PROJ-83', stagePr: 84, workPr: { number: 85, ...MERGED } })
+  const c = withTracker({ kind: 'jira', project: 'PROJ' }, () => rig(['close', '--work', 'jira-shared']))
+  assert.equal(c.code, 0, c.out)
+  assert.ok(c.out.includes('commented on PROJ-83 (stage feat/jira-shared-one)'), c.out)
+  assert.doesNotMatch(c.out, /left PROJ-83 open|still carries/)
+  const { comments } = jiraIssue('PROJ-83')
+  assert.equal(comments.length, 1)
+  assert.doesNotMatch(comments[0], /stays open|jira-carrier/)
 })
