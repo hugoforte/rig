@@ -1514,7 +1514,7 @@ function linkOrSay (spec) {
 // outside GitHub only on a private repo's PR, whose readers are its owner's people, and only
 // when that owner's tracker holds the key (`routeTicket`): an internal or public repo's readers,
 // or another org's, may not be its readers. A visibility GitHub would not say, for either side,
-// leaves the ticket off, as `mayLink` leaves the link, and says so in `unknown`.
+// leaves any other ticket off, as `mayLink` leaves the link, and says so in `unknown`.
 function ticketOffPr (cfg, work, key, spec) {
   const owner = spec.split('/')[0].toLowerCase()
   const unsaid = s => ({ why: `GitHub would not say how visible ${s} is`, unknown: true })
