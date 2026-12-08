@@ -118,7 +118,8 @@ test('a slice still up for review stops the work closing over it', () => {
 })
 
 test('abandoning tells the slice ticket and leaves it open, like every other ticket', () => {
-  const c = rig(['close', '--abandoned', '--work', 'outstanding'])
+  // `--yes`: the abandon posts its comment on the ticket only when told to (hugoforte/rig#395).
+  const c = rig(['close', '--abandoned', '--yes', '--work', 'outstanding'])
   assert.equal(c.code, 0, c.out)
   assert.ok(c.out.includes('left open: stage feat/outstanding-one did not land'), c.out)
   assert.equal(issueNumbered(8).state, 'OPEN')
@@ -233,7 +234,7 @@ test('a dropped slice tells its ticket why, and leaves it open', () => {
   seedIssue(11, 'the gathering')
   assert.equal(rig(['stage', 'feat/dropping-one', '--delivers', 'the gathering', '--key', 'acme/billing#11', '--work', 'dropping']).code, 0)
   assert.equal(rig(['stage', 'feat/dropping-one', '--dropped', 'worth about 15%', '--work', 'dropping']).code, 0)
-  const c = rig(['close', '--abandoned', '--work', 'dropping'])
+  const c = rig(['close', '--abandoned', '--yes', '--work', 'dropping'])
   assert.equal(c.code, 0, c.out)
   assert.equal(issueNumbered(11).state, 'OPEN')
   assert.match(issueNumbered(11).comments[0], /This slice was dropped: worth about 15%\. The issue stays open\./)
@@ -304,7 +305,7 @@ test('a withdrawn slice is what a ticket two slices hold is told stays open for 
     assert.equal(rig(['stage', `feat/withdrawn-two-${b}`, '--delivers', `slice ${b}`, '--key', 'acme/billing#79', '--work', 'withdrawn-two']).code, 0)
   }
   assert.equal(rig(['stage', 'feat/withdrawn-two-one', '--dropped', 'not needed', '--work', 'withdrawn-two']).code, 0)
-  const c = rig(['close', '--abandoned', '--work', 'withdrawn-two'])
+  const c = rig(['close', '--abandoned', '--yes', '--work', 'withdrawn-two'])
   assert.equal(c.code, 0, c.out)
   assert.equal(issueNumbered(79).comments.length, 1)
   assert.match(issueNumbered(79).comments[0], /The slice `feat\/withdrawn-two-one` was dropped: not needed\. The issue stays open\./)
@@ -330,4 +331,30 @@ test('a Jira ticket another open work carries is told just as before, since rig 
   const { comments } = jiraIssue('PROJ-83')
   assert.equal(comments.length, 1)
   assert.doesNotMatch(comments[0], /stays open|jira-carrier/)
+})
+
+// An abandon says nothing on a ticket another open work still carries (hugoforte/rig#395),
+// whichever tracker holds it and whichever role it has: to everyone watching it, a comment would
+// read as the work on that ticket having stopped.
+
+test('abandoning posts no comment on a Jira ticket another open work carries, and says why (#395)', () => {
+  seedJiraIssue('PROJ-90', 'carried in Jira')
+  assert.equal(rig(['new', 'jira-carry', '--title', 'Jira carry', '--type', 'feat', '--key', 'PROJ-90']).code, 0)
+  assert.equal(rig(['new', 'jira-stop', '--title', 'Jira stop', '--type', 'feat', '--key', 'PROJ-90']).code, 0)
+  const c = withTracker({ kind: 'jira', project: 'PROJ' }, () => rig(['close', '--abandoned', '--work', 'jira-stop']))
+  assert.equal(c.code, 0, c.out)
+  assert.ok(c.out.includes('not commenting on PROJ-90: jira-carry still carries it'), c.out)
+  assert.equal(jiraIssue('PROJ-90').comments.length, 0)
+  assert.ok(record('jira-stop').abandonedAt)
+})
+
+test('abandoning posts no comment on a slice\'s ticket another open work carries, and says why (#395)', () => {
+  seedIssue(91, 'the shared slice')
+  assert.equal(rig(['new', 'slice-carry', '--title', 'Slice carry', '--type', 'feat', '--key', 'acme/billing#91']).code, 0)
+  assert.equal(rig(['new', 'slice-stop', '--title', 'Slice stop', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['stage', 'feat/slice-stop-one', '--delivers', 'a part', '--key', 'acme/billing#91', '--work', 'slice-stop']).code, 0)
+  const c = rig(['close', '--abandoned', '--work', 'slice-stop'])
+  assert.equal(c.code, 0, c.out)
+  assert.ok(c.out.includes('not commenting on acme/billing#91: slice-carry still carries it'), c.out)
+  assert.equal(issueNumbered(91).comments.length, 0)
 })

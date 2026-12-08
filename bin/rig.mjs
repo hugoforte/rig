@@ -1291,7 +1291,7 @@ const trees = cfg => worktrees({
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)
 
 // Flags that never take a value, so `rig new --ticket my-id` keeps its positional.
-const BOOL_FLAGS = new Set(['ticket', 'no-ticket', 'dry-run', 'designed', 'adversarial', 'no-adversarial', 'reviewed', 'learned', 'documented', 'abandoned', 'setup', 'cut', 'force', 'run', 'refresh', 'quick', 'verbose', 'help', 'restarted', 'json', 'no-open', 'tip', 'planned', 'link', 'land', 'by-agent', 'transcripts', 'all', 'public', 'adopt', 'disown'])
+const BOOL_FLAGS = new Set(['ticket', 'no-ticket', 'dry-run', 'yes','designed', 'adversarial', 'no-adversarial', 'reviewed', 'learned', 'documented', 'abandoned', 'setup', 'cut', 'force', 'run', 'refresh', 'quick', 'verbose', 'help', 'restarted', 'json', 'no-open', 'tip', 'planned', 'link', 'land', 'by-agent', 'transcripts', 'all', 'public', 'adopt', 'disown'])
 
 // The short flags rig accepts, each an alias of the long name commands read.
 const SHORT_FLAGS = { m: 'message', h: 'help' }
@@ -1386,10 +1386,17 @@ const routeTicket = (cfg, work, key) => trackerOfKey(cfg.tracker, key, workOrgs(
 // Whether a routed ticket can be told anything, saying why not when it cannot: a ticket no
 // tracker holds is one quiet line, a ticket rig cannot place is a warning.
 function tellable (key, route) {
-  if (route.kind === 'none') { step(`${key}: not told, ${route.reason}`); return false }
-  if (route.kind === 'unknown') { warn(`ticket "${key}" is neither PROJ-123 nor owner/repo#n — skipped`); return false }
-  if (route.kind === 'ambiguous') { warn(`${key}: skipped, ${route.reason}`); return false }
-  return true
+  const untold = untoldBecause(key, route)
+  if (untold) (untold.warn ? warn : step)(untold.skip)
+  return !untold
+}
+// `tellable`'s answer without saying it: null for a ticket that can be told, else the line that
+// says why not, and whether that line is a warning.
+function untoldBecause (key, route) {
+  if (route.kind === 'none') return { skip: `${key}: not told, ${route.reason}`, warn: false }
+  if (route.kind === 'unknown') return { skip: `ticket "${key}" is neither PROJ-123 nor owner/repo#n — skipped`, warn: true }
+  if (route.kind === 'ambiguous') return { skip: `${key}: skipped, ${route.reason}`, warn: true }
+  return null
 }
 
 // The context doc header's two rendered facts.
@@ -1726,35 +1733,82 @@ const keptClause = ({ ids }, link) => ` The issue stays open, because ${
   !ids.length ? 'rig could not tell whether another open work still carries it'
     : link ? stillCarry(ids)
       : ids.length === 1 ? 'another open work still carries it' : 'other open works still carry it'}.`
-// What the close says, which always names them: it is said to the data root's own operator.
-const sayKeptOpen = (key, { ids, unknown }, suffix = '') => ids.length
-  ? step(`left ${key} open: ${stillCarry(ids)}${suffix}`)
-  : warn(`left ${key} open: could not tell whether ${unknown.join(', ')} ${unknown.length === 1 ? 'carries' : 'carry'} it${suffix}`)
+// The clause for works whose record would not read.
+const mayCarry = unknown => `could not tell whether ${unknown.join(', ')} ${unknown.length === 1 ? 'carries' : 'carry'} it`
+// What the close says, which always names them: it is said to the data root's own operator. A
+// write's `said` line, and whether it is a warning.
+const keptSaid = (key, { ids, unknown }, suffix = '') => ids.length
+  ? { said: `left ${key} open: ${stillCarry(ids)}${suffix}`, saidWarn: false }
+  : { said: `left ${key} open: ${mayCarry(unknown)}${suffix}`, saidWarn: true }
 // The close's one line for the records the lookup could not read.
 const closeCarriers = (cfg, work) => carriedElsewhere(cfg, work, {
   onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's GitHub tickets is unknown, and those stay open: ${records.join(', ')}`),
 })
 
+// What an abandon writes on a ticket another open work still carries, or may, its record not
+// reading: nothing. To everyone watching it, a comment would read as the work on that ticket
+// having stopped, when another work is still on it (hugoforte/rig#395).
+const notOnShared = (key, { ids, unknown }) => ids.length
+  ? { key, skip: `not commenting on ${key}: ${stillCarry(ids)}`, warn: false }
+  : { key, skip: `not commenting on ${key}: ${mayCarry(unknown)}`, warn: true }
+
+// Makes the writes `ticketWrites` worked out, in order, and says each.
+function writeTickets (writes) {
+  for (const w of writes) {
+    if (w.skip) { (w.warn ? warn : step)(w.skip); continue }
+    const notCommented = trackerFailure(() => w.tracker.comment(w.key, w.body, w.route))
+    if (notCommented) { warn(`${w.key}: could not comment (${notCommented})`); continue }
+    const said = () => (w.saidWarn ? warn : step)(w.said)
+    if (!w.close) { said(); continue }
+    const notClosed = trackerFailure(() => w.tracker.close(w.key))
+    if (notClosed) warn(`${w.key}: commented, but could not close (${notClosed})`)
+    else said()
+  }
+}
+
+// The list, as the dry run and the abandon's preview show it: each ticket with the exact text it
+// would be sent, indented under it, and each one left alone with the reason.
+function sayTicketWrites (writes) {
+  for (const w of writes) {
+    if (w.skip) { say(`  ${w.skip}`); continue }
+    say(`  comment on ${w.key}:`)
+    say(w.body.split('\n').map(l => (l ? `    ${l}` : '')).join('\n'))
+    if (w.close) say(`  close ${w.key}`)
+  }
+}
+
 // On close, every ticket gets a comment with the PR links, in the tracker its org keeps
 // (`routeTicket`). GitHub tickets also close when every PR is merged, unless another open work
 // still carries the ticket (`carriedElsewhere`); Jira and Linear tickets never do: moving one is
-// org workflow, not rig's. `states` covers every attached repo, missing
-// worktrees included, and what it *means* is `workState`'s to say (decision 62): a ticket left
-// open and a `close` that refused now answer for the same reason, instead of each deriving
-// "merged" its own way.
-function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } = {}) {
+// org workflow, not rig's. An abandon writes nothing on a ticket another open work carries, in
+// any tracker. `states` covers every attached repo, missing worktrees included, and what it
+// *means* is `workState`'s to say (decision 62): a ticket left open and a `close` that refused
+// now answer for the same reason, instead of each deriving "merged" its own way.
+//
+// The writes are worked out here and made by `writeTickets` after the teardown, so the dry run,
+// the abandon's preview and the close itself read one list and cannot disagree about it. Each
+// entry is a ticket: `{ key, route, tracker, body, close, said, saidWarn }` comments `body`,
+// closes the ticket too when `close`, and says `said` once done (as a warning when `saidWarn`);
+// `{ key, skip, warn }` writes nothing, and `skip` is the line that says why. Working the list
+// out writes to no tracker, though it reads GitHub for a repo's visibility and the data root for
+// the other works that carry a ticket.
+function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {}) {
   const keys = work.tickets || []
-  // A ticket a slice also holds is left to `stageWriteBack`, which says why.
+  // A ticket a slice also holds is left to `stageWrites`, which says why.
   const sliceKeys = new Set(stages.flatMap(st => st.tickets || []))
-  const told = keys.filter(k => !sliceKeys.has(k))
-    .map(key => ({ key, route: routeTicket(cfg, work, key) }))
-    .filter(({ key, route }) => tellable(key, route))
-    .map(t => ({ ...t, tracker: trackerProviders()[t.route.kind] }))
+  const untold = []
+  const told = []
+  for (const key of keys.filter(k => !sliceKeys.has(k))) {
+    const route = routeTicket(cfg, work, key)
+    const why = untoldBecause(key, route)
+    if (why) untold.push({ key, ...why })
+    else told.push({ key, route, tracker: trackerProviders()[route.kind] })
+  }
   // Read once for every ticket this close tells, the work's and its stages' alike.
   const carriers = closeCarriers(cfg, work)
   // A work that declined a ticket can still have slices that carry one, so the stages are
   // written back either way.
-  if (!keys.length) return stageWriteBack(cfg, work, stages, { abandoned, carriers })
+  if (!keys.length) return stageWrites(cfg, work, stages, { abandoned, carriers })
 
   // The same stack `close` refused on, so the comment that explains a forced close can name
   // the slice that never landed. Without it `workState` reached a second, kinder verdict here
@@ -1781,20 +1835,19 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
     ...(prs.length ? ['', ...prs] : []),
     ...contextDocLines(work.id, link),
   ].join('\n')
-  for (const { key, tracker } of told.filter(t => t.tracker.closes)) {
+  const writes = [...untold]
+  for (const { key, route, tracker } of told.filter(t => t.tracker.closes)) {
     const [repo] = key.split('#')
+    // Asked of a ticket this close would otherwise close, and of every ticket an abandon would tell.
+    const found = abandoned || merged ? carriers(key) : null
+    if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
     const link = linkOrSay(repo)
-    // Asked only of a ticket this close would otherwise close.
-    const found = !abandoned && merged ? carriers(key) : null
-    const kept = found && keptOpen(found) ? found : null
-    const notCommented = trackerFailure(() => tracker.comment(key, githubBody(link, kept)))
-    if (notCommented) { warn(`${key}: could not comment (${notCommented})`); continue }
-    if (abandoned) { step(`commented on ${key} (left open: abandoned)`); continue }
-    if (!merged) { step(`commented on ${key} (left open: ${reason})`); continue }
-    if (kept) { sayKeptOpen(key, kept); continue }
-    const notClosed = trackerFailure(() => tracker.close(key))
-    if (notClosed) warn(`${key}: commented, but could not close (${notClosed})`)
-    else step(`closed ${key}`)
+    const kept = !abandoned && found && keptOpen(found) ? found : null
+    const { said, saidWarn } = abandoned ? { said: `commented on ${key} (left open: abandoned)` }
+      : !merged ? { said: `commented on ${key} (left open: ${reason})` }
+        : kept ? keptSaid(key, kept)
+          : { said: `closed ${key}` }
+    writes.push({ key, route, tracker, body: githubBody(link, kept), close: !abandoned && merged && !kept, said, saidWarn })
   }
 
   // A Jira or Linear reader may have no access to the data root, but the link is no leak
@@ -1808,12 +1861,12 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
     '', footer,
   ].join('\n')
   for (const { key, route, tracker } of told.filter(t => !t.tracker.closes)) {
-    const notCommented = trackerFailure(() => tracker.comment(key, projectBody(tracker.footer), route))
-    if (notCommented) warn(`${key}: could not comment (${notCommented})`)
-    else step(`commented on ${key}`)
+    const found = abandoned ? carriers(key) : null
+    if (found && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
+    writes.push({ key, route, tracker, body: projectBody(tracker.footer), close: false, said: `commented on ${key}` })
   }
 
-  stageWriteBack(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs }, carriers })
+  return [...writes, ...stageWrites(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs }, carriers })]
 }
 
 // A stage's own tickets, told what became of the slice they were opened for.
@@ -1826,12 +1879,14 @@ function ticketWriteBack (cfg, work, states, { abandoned = false, stages = [] } 
 //
 // **One comment per ticket, whatever roles it holds** (hugoforte/rig#229). A key two slices
 // carry is told about both, and a key that is also one of the work's tickets is told here
-// rather than by `ticketWriteBack` as well, with the work's PRs beside the slice's. It closes
+// rather than by `ticketWrites` as well, with the work's PRs beside the slice's. It closes
 // only when every role would close it: each slice landed, and, for a work ticket, the work did
-// too (`landing`, the verdict `ticketWriteBack` reached). Otherwise the first thing that kept
+// too (`landing`, the verdict `ticketWrites` reached). Otherwise the first thing that kept
 // it open is what the comment says. One that would close is still left open, and told why, while
-// another open work carries it (`carriers`, the lookup `ticketWriteBack` read).
-function stageWriteBack (cfg, work, stages, { abandoned, landing = null, carriers }) {
+// another open work carries it (`carriers`, the lookup `ticketWrites` read); an abandon says
+// nothing on one another open work carries. Answers the writes, as `ticketWrites` does.
+function stageWrites (cfg, work, stages, { abandoned, landing = null, carriers }) {
+  const writes = []
   const slicesOf = new Map()
   for (const st of stages) {
     for (const key of st.tickets || []) {
@@ -1865,31 +1920,27 @@ function stageWriteBack (cfg, work, stages, { abandoned, landing = null, carrier
     ].join('\n')
 
     const route = routeTicket(cfg, work, key)
-    if (!tellable(key, route)) continue
+    const untold = untoldBecause(key, route)
+    if (untold) { writes.push({ key, ...untold }); continue }
     const tracker = trackerProviders()[route.kind]
+    // A slice that landed closes its ticket only when no other open work carries it either, and
+    // an abandon says nothing on one another open work carries.
+    const found = abandoned || (closes && tracker.closes) ? carriers(key) : null
+    if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
     if (!tracker.closes) {
-      const notCommented = trackerFailure(() => tracker.comment(key, `${body(true)}\n\n${tracker.footer}`, route))
-      if (notCommented) warn(`${key}: could not comment (${notCommented})`)
-      else step(`commented on ${key} (stage ${names})`)
+      writes.push({ key, route, tracker, body: `${body(true)}\n\n${tracker.footer}`, close: false, said: `commented on ${key} (stage ${names})` })
       continue
     }
     const [repo] = key.split('#')
-    // A slice that landed closes its ticket only when no other open work carries it either.
-    const found = closes ? carriers(key) : null
-    const kept = found && keptOpen(found) ? found : null
-    const notCommented = trackerFailure(() => tracker.comment(key, body(linkOrSay(repo), kept)))
-    if (notCommented) { warn(`${key}: could not comment (${notCommented})`); continue }
-    if (kept) { sayKeptOpen(key, kept, ` (stage ${names})`); continue }
-    if (!closes) {
-      const why = stuck?.prUnknown && !stuck.withdrawn ? `GitHub would not say whether stage ${stuck.branch} landed`
-        : stuck ? `stage ${stuck.branch} did not land` : abandoned ? 'abandoned' : landing.reason
-      step(`commented on ${key} (left open: ${why})`)
-      continue
-    }
-    const notClosed = trackerFailure(() => tracker.close(key))
-    if (notClosed) warn(`${key}: commented, but could not close (${notClosed})`)
-    else step(`closed ${key} (stage ${names} landed)`)
+    const kept = closes && keptOpen(found) ? found : null
+    const why = stuck?.prUnknown && !stuck.withdrawn ? `GitHub would not say whether stage ${stuck.branch} landed`
+      : stuck ? `stage ${stuck.branch} did not land` : abandoned ? 'abandoned' : landing?.reason
+    const { said, saidWarn } = kept ? keptSaid(key, kept, ` (stage ${names})`)
+      : closes ? { said: `closed ${key} (stage ${names} landed)` }
+        : { said: `commented on ${key} (left open: ${why})` }
+    writes.push({ key, route, tracker, body: body(linkOrSay(repo), kept), close: closes && !kept, said, saidWarn })
   }
+  return writes
 }
 
 // ------------------------------------------------- generated work AGENTS.md
@@ -6207,6 +6258,29 @@ cmds.close = ({ flags }) => {
       else if (error) warn(`${r.repo} ${s.branch}: ${error} — not recorded; \`rig backfill --work ${id}\` once GitHub answers again`)
     }
   }
+  // Every tracker write the close will make, worked out before anything is torn down: the dry
+  // run and the abandon's preview show this list, and the close makes it, so the three cannot
+  // disagree. Nothing above has been saved, so returning here changes nothing.
+  const writes = ticketWrites(cfg, work, states, { abandoned, stages: stack })
+  if (flags['dry-run']) {
+    say(`dry run: \`rig close${abandoned ? ' --abandoned' : ''}\` would ${abandoned ? 'abandon' : 'close'} ${id}, and nothing was changed`)
+    if (!writes.length) return say('  no tracker writes')
+    say('the tracker writes it would make:')
+    return sayTicketWrites(writes)
+  }
+  // A comment on a ticket is something other people read, posted as the user, and an abandon is
+  // the close an agent most often runs on its own (hugoforte/rig#395). No rig command waits for an
+  // answer, so the abandon refuses, shows each ticket with its exact text, and posts only when run
+  // again with --yes. A close that landed posts without asking: its comments say what merged.
+  const posts = writes.filter(w => !w.skip)
+  if (abandoned && posts.length && !flags.yes) {
+    warn(`not abandoning ${id}: it would post ${posts.length === 1 ? 'a comment' : `${posts.length} comments`} as you, so nothing was changed:`)
+    sayTicketWrites(writes)
+    say('')
+    say(C.dim(`Show the user each ticket and its text. Once they agree, post them and abandon the work: \`rig close --abandoned --work ${id} --yes\``))
+    current.exitCode = 1
+    return
+  }
   sayLiveSessions(cfg, work)
   removeWorktrees(cfg, work, { force: !!flags.force })
   // A set still open here was closed past, forced or abandoned: it ended with the work, and says
@@ -6228,7 +6302,7 @@ cmds.close = ({ flags }) => {
   work.closedAt = new Date().toISOString()
   if (abandoned) work.abandonedAt = work.closedAt
   saveWork(cfg, work)   // regenerates only if the folder outlived the delete, so it reads as stopped
-  ticketWriteBack(cfg, work, states, { abandoned, stages: stack })
+  writeTickets(writes)
   ok(`${abandoned ? 'abandoned' : 'closed'} ${id} — context doc kept at ${contextFile(id)}`)
   // The last call. `rig next` is where the correction is offered, because it runs while the
   // worktrees are still on disk and this command has just removed them: no rig command waits for
@@ -6390,6 +6464,15 @@ function closeHere (cfg, work, flags) {
   }
   if (!leftHere(cfg, work)) return ok(`${work.id} was already ${stoppedOn(work)} — nothing of it is on this machine`)
   const force = !!flags.force
+  // Said as `rig tidy --dry-run` says it: a leftover's close writes to no tracker.
+  if (flags['dry-run']) {
+    const { blockers } = clearLeftover(cfg, work, { dryRun: true })
+    if (blockers.length && !force) {
+      warn(`dry run: would not clear ${work.id}: it was ${stoppedOn(work)}, but this machine has work that is nowhere else:`)
+      for (const b of blockers) say(`    ${C.red('•')} ${b.message}`)
+    } else say(`dry run: would clear this machine's copy of ${work.id} (it was ${stoppedOn(work)}); no tracker writes, and nothing was changed`)
+    return
+  }
   const { blockers, cleared } = clearLeftover(cfg, work, { force })
   if (!cleared && (force || !blockers.length)) {
     warn(`${work.id} is not fully cleared — see above`)
@@ -7425,7 +7508,14 @@ const USAGE = `  rig init                        one-time setup; "rig prompt set
                                    checks are dropped and open attempts end with it;
                                    uncommitted changes and folders rig did not put in the
                                    work folder still refuse; the ticket is told and open
-                                   PRs are left alone
+                                   PRs are left alone; a ticket another open work carries
+                                   gets no comment
+       --yes                       with --abandoned: post the ticket comments; without it,
+                                   an abandon that would post one refuses, changes nothing
+                                   and prints each ticket with its exact text
+       --dry-run                   list every tracker write the close would make (each
+                                   comment's text, each close, each ticket left alone and
+                                   why) and change nothing
        on a work already closed: clears this machine's copy and
                                    nothing else — no record, ticket or remote is touched
   rig reopen [<id>] [--setup]     undo a close or an abandon made by mistake: the record back

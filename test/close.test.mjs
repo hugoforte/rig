@@ -477,7 +477,8 @@ test('once every other work carrying it is closed or abandoned, the last to land
     assert.equal(rig(['new', id, '--title', id, '--type', 'feat', '--key', 'acme/billing#91']).code, 0)
   }
   assert.equal(rig(['close', '--work', 'outlived-closed']).code, 0)
-  assert.equal(rig(['close', '--abandoned', '--work', 'outlived-abandoned']).code, 0)
+  // No other open work carries it by then, so the abandon's comment is posted, on --yes (#395).
+  assert.equal(rig(['close', '--abandoned', '--yes', '--work', 'outlived-abandoned']).code, 0)
   assert.equal(issueNumbered(91).state, 'OPEN', 'neither close could close it')
   landedWork('outlived-last', 171, { key: 'acme/billing#91' })
 
@@ -493,7 +494,7 @@ test('a record that says it was abandoned carries nothing, even with no closedAt
   // Only reachable by editing a record by hand, as doctor's contradiction is.
   seedIssue(92, 'Abandoned alone')
   assert.equal(rig(['new', 'abandoned-alone', '--title', 'Abandoned alone', '--type', 'feat', '--key', 'acme/billing#92']).code, 0)
-  assert.equal(rig(['close', '--abandoned', '--work', 'abandoned-alone']).code, 0)
+  assert.equal(rig(['close', '--abandoned', '--yes', '--work', 'abandoned-alone']).code, 0)
   const f = path.join(dataRoot, 'work', 'abandoned-alone', 'work.json')
   const w = readJson(f)
   delete w.closedAt
@@ -577,6 +578,96 @@ test('a public repo\'s ticket is told another work carries it, without naming th
   const [comment] = issueNumbered(97).comments
   assert.match(comment, /^Closed by `rig close`\. The issue stays open, because another open work still carries it\.\n/)
   assert.doesNotMatch(comment, /public-carrier|Context doc/)
+})
+
+// ------------------------------------------------- what an abandon tells its tickets
+
+// A comment is something other people read, posted as the user (hugoforte/rig#395). An abandon
+// whose ticket another open work still carries says nothing on it, since to everyone watching it
+// would read as the work on that ticket having stopped. Any other comment an abandon would post is
+// shown first, with its exact text, and posted only on `--yes`. `--dry-run` lists every tracker
+// write a close would make, and makes none.
+
+// The data root's commit count, which a close that changed nothing leaves where it was.
+const dataCommits = () => gitMust(dataRoot, 'rev-list', '--count', 'HEAD')
+// A comment's text as the preview prints it, each line indented under its ticket.
+const indented = body => body.split('\n').map(l => (l ? `    ${l}` : '')).join('\n')
+const ABANDONED = 'Abandoned — `rig close --abandoned` ran. The work was stopped without finishing; the issue stays open.'
+
+test('abandoning a work whose ticket another open work carries posts no comment, says why, and needs no --yes (#395)', () => {
+  seedIssue(101, 'Carried on')
+  assert.equal(rig(['new', 'carry-on', '--title', 'Carry on', '--type', 'feat', '--key', 'acme/billing#101']).code, 0)
+  assert.equal(rig(['new', 'carry-stop', '--title', 'Carry stop', '--type', 'feat', '--key', 'Acme/Billing#101']).code, 0)
+
+  const r = rig(['close', '--abandoned', '--work', 'carry-stop'])
+  assert.equal(r.code, 0, r.out)
+  assert.ok(r.out.includes('not commenting on Acme/Billing#101: carry-on still carries it'), r.out)
+  assert.equal(issueNumbered(101).comments.length, 0)
+  assert.ok(record('carry-stop').abandonedAt, 'the abandon went ahead')
+})
+
+test('abandoning with a ticket no other work carries shows each ticket and its exact text, and refuses without --yes (#395)', () => {
+  seedIssue(102, 'Alone')
+  assert.equal(rig(['new', 'alone', '--title', 'Alone', '--type', 'feat', '--key', 'acme/billing#102']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'alone']).code, 0)
+  const before = dataCommits()
+
+  const r = rig(['close', '--abandoned', '--work', 'alone'])
+  const out = strip(r.out)
+  assert.equal(r.code, 1, out)
+  assert.ok(out.includes(`  comment on acme/billing#102:\n${indented(`${ABANDONED}\n\nContext doc: work/alone/context.md in the rig data root`)}\n`), out)
+  assert.ok(out.includes('rig close --abandoned --work alone --yes'), out)
+  assert.doesNotMatch(out, /removed worktree/)
+  assert.equal(issueNumbered(102).comments.length, 0, 'nothing posted')
+  assert.equal(record('alone').closedAt, undefined, 'the work is still open')
+  assert.ok(fs.existsSync(worktree('alone', 'billing')), 'nothing torn down')
+  assert.equal(dataCommits(), before, 'and nothing committed')
+})
+
+test('the same abandon with --yes posts that comment and abandons the work (#395)', () => {
+  const r = rig(['close', '--abandoned', '--work', 'alone', '--yes'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /commented on acme\/billing#102 \(left open: abandoned\)/)
+  assert.deepEqual(issueNumbered(102).comments, [`${ABANDONED}\n\nContext doc: work/alone/context.md in the rig data root`])
+  assert.equal(issueNumbered(102).state, 'OPEN')
+  assert.ok(record('alone').abandonedAt)
+  assert.equal(fs.existsSync(worktree('alone', 'billing')), false)
+})
+
+test('`rig close --abandoned --dry-run` lists the comments it would post and changes nothing (#395)', () => {
+  seedIssue(103, 'Dry abandon')
+  assert.equal(rig(['new', 'dry-abandon', '--title', 'Dry abandon', '--type', 'feat', '--key', 'acme/billing#103']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'dry-abandon']).code, 0)
+  const before = dataCommits()
+
+  const r = rig(['close', '--abandoned', '--dry-run', '--work', 'dry-abandon'])
+  const out = strip(r.out)
+  assert.equal(r.code, 0, out)
+  assert.ok(out.includes(`  comment on acme/billing#103:\n${indented(`${ABANDONED}\n\nContext doc: work/dry-abandon/context.md in the rig data root`)}\n`), out)
+  assert.match(out, /nothing was changed/)
+  assert.doesNotMatch(out, /removed worktree/)
+  assert.equal(issueNumbered(103).comments.length, 0)
+  assert.equal(record('dry-abandon').closedAt, undefined)
+  assert.ok(fs.existsSync(worktree('dry-abandon', 'billing')))
+  assert.equal(dataCommits(), before)
+})
+
+test('a plain `rig close --dry-run` on a landed work lists the comment and the close, and changes nothing (#395)', () => {
+  seedIssue(104, 'Dry landed')
+  landedWork('dry-landed', 180, { key: 'acme/billing#104' })
+  const before = dataCommits()
+
+  const r = rig(['close', '--dry-run', '--work', 'dry-landed'])
+  const out = strip(r.out)
+  assert.equal(r.code, 0, out)
+  assert.ok(out.includes(`  comment on acme/billing#104:\n${indented('Closed by `rig close`.\n\n- billing: https://github.com/acme/billing/pull/180\n\nContext doc: work/dry-landed/context.md in the rig data root')}\n  close acme/billing#104\n`), out)
+  assert.doesNotMatch(out, /deleted branch/)
+  assert.equal(issueNumbered(104).state, 'OPEN')
+  assert.equal(issueNumbered(104).comments.length, 0)
+  assert.equal(record('dry-landed').closedAt, undefined)
+  assert.ok(fs.existsSync(worktree('dry-landed', 'billing')))
+  assert.ok(hasBranch(bare('billing'), 'feat/dry-landed-work'), 'the branch is still on the remote')
+  assert.equal(dataCommits(), before)
 })
 
 // ------------------------------------------------- abandoning

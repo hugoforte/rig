@@ -27,7 +27,8 @@ test('a work abandoned with its PR open', () => {
   gitMust(dest, 'push', '-q', 'origin', 'feat/kept-work')
   seedPr({ branch: 'feat/kept-work', number: 21, state: 'OPEN', url: 'https://github.com/acme/billing/pull/21', mergedAt: null })
 
-  const r = rig(['close', '--abandoned', '--work', 'kept'])
+  // `--yes`: the abandon posts its comment on the ticket only when told to (hugoforte/rig#395).
+  const r = rig(['close', '--abandoned', '--yes', '--work', 'kept'])
   assert.equal(r.code, 0, r.out)
   assert.ok(record('kept').abandonedAt)
   assert.equal(issueNumbered(11).comments.length, 1)
@@ -86,7 +87,7 @@ test('reopen refuses a work that is open', () => {
 })
 
 test('the next close of a reopened work closes it again', () => {
-  const r = rig(['close', '--abandoned', '--work', 'kept'])
+  const r = rig(['close', '--abandoned', '--yes', '--work', 'kept'])
   assert.equal(r.code, 0, r.out)
   assert.ok(record('kept').abandonedAt)
 })
@@ -214,7 +215,7 @@ test('a ticket the work and a stage both hold is told once, and a Jira one is to
   assert.equal(rig(['ticket', 'acme/billing#14', '--work', 'told']).code, 0)
   assert.equal(rig(['ticket', 'PROJ-7', '--work', 'told']).code, 0)
   assert.equal(rig(['stage', 'feat/told-one', '--delivers', 'a slice', '--key', 'acme/billing#14', '--work', 'told']).code, 0)
-  assert.equal(rig(['close', '--abandoned', '--work', 'told']).code, 0)
+  assert.equal(rig(['close', '--abandoned', '--yes', '--work', 'told']).code, 0)
   const before = issueNumbered(14).comments.length
 
   assert.equal(withTracker({ kind: 'jira', project: 'PROJ' }, () => rig(['reopen', 'told'])).code, 0)
@@ -238,7 +239,7 @@ test('a tracker that will not answer is warned about, and the reopen still lands
   seedIssue(12, 'asked of a GitHub that is signed out')
   assert.equal(rig(['new', 'offline', '--title', 'Offline work', '--type', 'chore', '--no-ticket']).code, 0)
   assert.equal(rig(['ticket', 'acme/billing#12', '--work', 'offline']).code, 0)
-  assert.equal(rig(['close', '--abandoned', '--work', 'offline']).code, 0)
+  assert.equal(rig(['close', '--abandoned', '--yes', '--work', 'offline']).code, 0)
   const state = github()
   state.auth = 'unauthenticated'
   setGithub(state)
