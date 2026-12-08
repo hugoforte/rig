@@ -881,6 +881,64 @@ test('doctor reports a contradiction as an error, not a warning', () => {
   assert.match(r.out, /should not be possible; please file an issue/)
 })
 
+// ------------------------------------------------- ignored files
+
+// `git status --porcelain` does not list what git ignores, so a worktree holding the only copy of a
+// `.env` or a sign-in state reads as clean, and the teardown takes it (#301). The close names them
+// and carries on; it does not refuse, because `node_modules/` and build output are ignored too.
+// What a setup or a build brings back is left out of the naming.
+const ignoringWork = id => {
+  assert.equal(rig(['new', id, '--title', `${id} work`, '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', id]).code, 0)
+  const dest = worktree(id, 'billing')
+  fs.writeFileSync(path.join(dest, '.gitignore'), '.env.local\n.auth/\nnode_modules/\ndist/\n*.log\n')
+  gitMust(dest, 'add', '.gitignore')
+  gitMust(dest, 'commit', '-qm', `${id}: ignore local state`)
+  return dest
+}
+
+const put = (dir, file, text = 'x\n') => {
+  fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+  fs.writeFileSync(path.join(dir, file), text)
+}
+
+test('a close names the ignored files a worktree holds before it removes them, and carries on (#301)', () => {
+  const dest = ignoringWork('ignored-secrets')
+  put(dest, '.env.local', 'SECRET=only-here\n')
+  put(dest, '.auth/state.json', '{}\n')
+  put(dest, 'node_modules/x/index.js')
+
+  const r = rig(['close', '--work', 'ignored-secrets', '--abandoned'])
+  assert.equal(r.code, 0, r.out)
+  const out = strip(r.out)
+  assert.match(out, /billing: 2 ignored files will go with it, and nothing else holds them:\n\s+• \.auth\/\n\s+• \.env\.local\n[\s\S]*removed worktree billing/)
+  assert.doesNotMatch(out, /node_modules/, 'what a setup brings back is not named')
+  assert.equal(fs.existsSync(dest), false, 'named, not refused on')
+})
+
+test('ignored files under a folder a setup or a build recreates are not named (#301)', () => {
+  const dest = ignoringWork('ignored-rebuilt')
+  put(dest, 'node_modules/x')
+  put(dest, 'dist/y')
+
+  const r = rig(['close', '--work', 'ignored-rebuilt', '--abandoned'])
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(strip(r.out), /ignored file/)
+  assert.match(strip(r.out), /removed worktree billing/)
+})
+
+test('a close names ten ignored files at most, and counts the rest (#301)', () => {
+  const dest = ignoringWork('ignored-many')
+  for (let i = 1; i <= 12; i++) put(dest, `run-${String(i).padStart(2, '0')}.log`)
+
+  const r = rig(['close', '--work', 'ignored-many', '--abandoned'])
+  assert.equal(r.code, 0, r.out)
+  const out = strip(r.out)
+  assert.match(out, /billing: 12 ignored files will go with it/)
+  assert.match(out, /run-10\.log\n\s+… and 2 more/)
+  assert.doesNotMatch(out, /run-11\.log/)
+})
+
 // ------------------------------------------------- what now
 
 test('next points a fresh work at the repo interview, then at the design gate', () => {

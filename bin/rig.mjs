@@ -6350,16 +6350,59 @@ cmds.close = ({ flags }) => {
 function removeWorktrees (cfg, work, { force }) {
   if (standingIn(workDir(cfg, work.id))) chdir(toolRoot())
   let removedAll = true
-  // An attempt's worktree is a worktree like a repo's, and its branch stays in the mirror: a
-  // close forced or abandoned past an open set deletes no branch, as it deletes no other.
-  const attempts = [...attemptFolderNamesHere(cfg, work), ...endedFoldersHere(cfg, work)].map(a => ({ org: a.entry.org, repo: a.repo, dir: a.dir, name: a.folder }))
-  for (const r of [...work.repos.map(r => ({ org: r.org, repo: r.repo, dir: r.path, name: r.repo })), ...attempts]) {
-    if (!exists(r.dir)) continue
+  for (const r of worktreesHere(cfg, work)) {
+    sayIgnoredIn(r)
     const failed = trees(cfg).remove({ org: r.org, repo: r.repo, dir: r.dir, force })
     if (failed) { warn(`${r.name}: ${failed}`); removedAll = false }
     else step(`removed worktree ${r.name}`)
   }
   return removedAll
+}
+
+// Every worktree of the work on this machine, a repo's and an attempt's, as a teardown removes
+// them. An attempt's worktree is a worktree like a repo's, and its branch stays in the mirror: a
+// close forced or abandoned past an open set deletes no branch, as it deletes no other.
+function worktreesHere (cfg, work) {
+  const attempts = [...attemptFolderNamesHere(cfg, work), ...endedFoldersHere(cfg, work)].map(a => ({ org: a.entry.org, repo: a.repo, dir: a.dir, name: a.folder }))
+  return [...work.repos.map(r => ({ org: r.org, repo: r.repo, dir: r.path, name: r.repo })), ...attempts].filter(r => exists(r.dir))
+}
+
+// Folder names whose contents a setup or a build makes again, so that losing them with a worktree
+// loses nothing. A guess about what a rebuild brings back, not a fact rig can check: it is here so
+// that the ignored files a teardown names are the ones worth reading, not every dependency and
+// build output a project ignores. Matched as any segment of the path.
+const REBUILT_FOLDERS = new Set(['node_modules', 'dist', 'build', 'out', '.next', '.nuxt', '.turbo', 'target', 'bin', 'obj', 'coverage', '__pycache__', '.venv', 'venv', '.gradle'])
+
+// How many of a worktree's ignored files a teardown names before it counts the rest.
+const IGNORED_NAMED = 10
+
+// The files git ignores in a worktree that nothing rebuilds, which a teardown takes with it and
+// `git status` never shows: a `.env`, a sign-in state, scratch notes (hugoforte/rig#301). A folder
+// git ignores whole is one entry (`--directory`). Answers `{ paths }`, or `{ error }` when git
+// would not list them.
+function ignoredOnlyHere (dir) {
+  let r
+  try { r = git(dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory') } catch (e) {
+    if (!(e instanceof RigError)) throw e
+    return { error: e.message }
+  }
+  if (r.code !== 0) return { error: r.err || `git exited ${r.code}` }
+  const rebuilt = p => p.split('/').some(part => REBUILT_FOLDERS.has(part))
+  return { paths: r.out.split('\0').filter(p => p && !rebuilt(p)) }
+}
+
+// Named before the worktree goes, or, with `would`, by the preview of a teardown. Never refused on:
+// ignored files are mostly what a setup puts back, and the ones that are not are the user's to
+// copy out, which they can do only once they know. A worktree git cannot list carries on with one
+// line, since the listing is a courtesy and the teardown was asked for.
+function sayIgnoredIn ({ name, dir }, { would = false } = {}) {
+  const { paths, error } = ignoredOnlyHere(dir)
+  if (error) return warn(`${name}: could not list its ignored files (${error.split('\n')[0]}), so none are named`)
+  if (!paths.length) return
+  const n = paths.length
+  warn(`${name}: ${n} ignored file${n === 1 ? '' : 's'} ${would ? 'would' : 'will'} go with it, and nothing else holds ${n === 1 ? 'it' : 'them'}:`)
+  for (const p of paths.slice(0, IGNORED_NAMED)) say(`    ${C.dim('•')} ${p}`)
+  if (n > IGNORED_NAMED) say(`    … and ${n - IGNORED_NAMED} more`)
 }
 
 // What the work folder holds beyond the repos' worktrees that a teardown would take with it: an
@@ -6639,7 +6682,12 @@ cmds.tidy = ({ flags }) => {
       for (const b of blockers) say(`    ${C.red('•')} ${b.message}`)
       say(C.dim(`    push or commit it, or \`rig close --work ${work.id}${data} --force\` to discard it`))
     } else if (cleared) ok(`cleared ${work.id} — ${stoppedOn(work)}`)
-    else if (dryRun) say(`  would clear ${work.id} — ${stoppedOn(work)}`)
+    else if (dryRun) {
+      say(`  would clear ${work.id} — ${stoppedOn(work)}`)
+      // The preview is the one look anyone takes before the teardown, so it names what the
+      // teardown will name.
+      for (const r of worktreesHere(cfg, work)) sayIgnoredIn(r, { would: true })
+    }
     else { notCleared++; warn(`${work.id} is not fully cleared — see above`) }
   }
   if (notCleared && !dryRun) current.exitCode = 1
