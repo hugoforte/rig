@@ -12,6 +12,7 @@
 //                        given), and answers its key
 //   read(key)            { title, body, comments, closed, status } of a ticket, as the tracker
 //                        holds it: markdown, or the ADF document a tracker that takes ADF was sent
+//   count()              how many tickets the tracker holds, so a test sees when one was made
 // A tracker that transitions has the states "To Do", "In Progress", "In Review" and "Done"; one
 // with a transition graph offers To Do > In Progress > In Review > Done, each also back one step,
 // and Done back to To Do (bin/jira.mjs's FAKE_WORKFLOW).
@@ -120,15 +121,18 @@ export function trackerContract (name, setup) {
   })
 
   test(`${name}: create sends what previewCreate shows, and prepareCreate writes nothing until sent`, t => {
-    const { provider, config, read } = setup()
+    const { provider, config, read, count } = setup()
     if (!provider.can.create) return t.skip('cannot create')
     const input = createInput(config)
+    const held = count()
     const lines = provider.previewCreate(input)
     assert.ok(lines.length > 0 && lines.every(l => typeof l === 'string'))
     assert.ok(lines.some(l => l.includes(input.summary)), 'the preview names the title')
     const { doing, send } = provider.prepareCreate(input)
     assert.match(doing, /\S/)
+    assert.equal(count(), held, 'neither the preview nor prepareCreate made a ticket')
     const key = send()
+    assert.equal(count(), held + 1, 'send made the one ticket')
     const shown = previewedBody(lines)
     assert.ok(shown, 'the preview shows the body')
     const sent = read(key).body

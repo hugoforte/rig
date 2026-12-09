@@ -50,6 +50,7 @@ trackerContract('github over githubInMemory', () => {
       issues().push({ number, title, body, state: 'OPEN', comments: [] })
       return `${GH_REPO}#${number}`
     },
+    count: () => issues().length,
     read: key => { const i = find(key); return { title: i.title, body: i.body, comments: i.comments, closed: i.state === 'CLOSED' } },
   }
 })
@@ -80,6 +81,7 @@ trackerContract('github over githubViaGh with canned gh answers', () => {
       issues.push({ number: issues.length + 1, title, body, comments: [], closed: false })
       return `${GH_REPO}#${issues.length}`
     },
+    count: () => issues.length,
     read: key => { const { title, body, comments, closed } = find(key.split('#')[1]); return { title, body, comments, closed } },
   }
 })
@@ -100,6 +102,7 @@ trackerContract('jira over twgInMemory', () => {
       state.issues[key] = { title, body, comments: [], status }
       return key
     },
+    count: () => Object.keys(state.issues).length,
     read: key => ({ ...state.issues[key], closed: false }),
   }
 })
@@ -161,6 +164,7 @@ trackerContract('jira over twgViaCli with canned twg answers', () => {
       issues[key] = { title, body, comments: [], status }
       return key
     },
+    count: () => Object.keys(issues).length,
     read: key => ({ ...issues[key], closed: false }),
   }
 })
@@ -180,6 +184,7 @@ trackerContract('jira over jiraRestInMemory', () => {
       state.issues[key] = { title, body, comments: [], status }
       return key
     },
+    count: () => Object.keys(state.issues).length,
     read: key => ({ ...state.issues[key], closed: false }),
   }
 })
@@ -200,6 +205,7 @@ trackerContract('jira over jiraViaRest with a canned Jira Cloud site', () => {
       issues[key] = { title, body: markdownToAdf(body), comments: [], status }
       return key
     },
+    count: () => Object.keys(issues).length,
     read: key => ({ ...issues[key], closed: false }),
   }
 })
@@ -220,6 +226,7 @@ trackerContract('linear over linearInMemory', () => {
       state.issues[key] = { title, body, comments: [], state: status }
       return key
     },
+    count: () => Object.keys(state.issues).length,
     read: key => ({ ...state.issues[key], status: state.issues[key].state, closed: false }),
   }
 })
@@ -270,6 +277,7 @@ trackerContract('linear over linearViaApi with a canned GraphQL server', () => {
       issues[key] = { id: `${key}-uuid`, title, body, comments: [], state: status }
       return key
     },
+    count: () => Object.keys(issues).length,
     read: key => { const { title, body, comments, state } = issues[key]; return { title, body, comments, closed: false, status: state } },
   }
 })
@@ -281,6 +289,7 @@ trackerContract('none', () => ({
   config: { kind: 'none', org: 'acme' },
   flagArg: undefined,
   seed: () => { throw new Error('a none tracker holds no ticket') },
+  count: () => 0,
   read: () => { throw new Error('a none tracker holds no ticket') },
 }))
 
