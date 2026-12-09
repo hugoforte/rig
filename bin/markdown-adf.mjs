@@ -70,10 +70,9 @@ function list (lines, i) {
       if (listType(m[2]) !== type) break
       items.push({ text: [m[3]], nested: [] })
     } else if (m && items.length) {
-      const last = items.at(-1)
-      const nested = last.nested
-      if (!nested.length || nested[0].type === listType(m[2])) nested.push({ type: listType(m[2]), text: [m[3]] })
-      else nested.push({ type: listType(m[2]), text: [m[3]], restart: true })
+      const nested = items.at(-1).nested
+      const kind = listType(m[2])
+      nested.push({ type: kind, text: [m[3]], start: m[2], restart: !nested.length || nested.at(-1).type !== kind })
     } else if (items.length && /^ +\S/.test(line)) {
       const last = items.at(-1)
       if (last.nested.length) last.nested.at(-1).text.push(line.trim())
@@ -81,57 +80,72 @@ function list (lines, i) {
     } else break
     i++
   }
-  const node = (t, content) => ({ type: t, ...(t === 'orderedList' && Number.parseInt(top[2]) > 1 ? { attrs: { order: Number.parseInt(top[2]) } } : {}), content })
+  // An ordered list that starts past one says its first number, as Jira's `order` attribute.
+  const node = (t, marker, content) => ({ type: t, ...(t === 'orderedList' && Number.parseInt(marker) > 1 ? { attrs: { order: Number.parseInt(marker) } } : {}), content })
   const asItem = lines => ({ type: 'listItem', content: [paragraph(inline(lines))] })
   const content = items.map(it => {
     const children = [paragraph(inline(it.text))]
-    // Nested items of one kind make one list; a change of kind starts another.
+    // Consecutive nested items of one kind make one list; a change of kind starts another.
     const groups = []
     for (const n of it.nested) {
-      if (!groups.length || n.restart) groups.push({ type: n.type, items: [] })
+      if (n.restart) groups.push({ type: n.type, start: n.start, items: [] })
       groups.at(-1).items.push(asItem(n.text))
     }
-    for (const g of groups) children.push({ type: g.type, content: g.items })
+    for (const g of groups) children.push(node(g.type, g.start, g.items))
     return { type: 'listItem', content: children }
   })
-  return { node: node(type, content), next: i }
+  return { node: node(type, top[2], content), next: i }
 }
+
+// A fence's opening line, as CommonMark reads one: three or more backticks or tildes, indented at
+// most three spaces, then an info string whose first word is the language. A backtick fence's
+// info string holds no backtick, so "```rig new x```" is inline code, not a fence.
+function fenceOpen (line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+  if (!m || (m[1][0] === '`' && m[2].includes('`'))) return null
+  return { marker: m[1], language: m[2].trim().split(/\s+/)[0] }
+}
+// Whether `line` closes a fence opened by `marker`: the same character, at least as many, and
+// nothing after them.
+const fenceCloses = (line, marker) => new RegExp(`^ {0,3}\\${marker[0]}{${marker.length},}\\s*$`).test(line)
+const HEADING = /^(#{1,6}) +(.*?)(?: +#+)? *$/
+const listStart = line => { const m = ITEM.exec(line); return !!m && m[1].length < 2 }
 
 export function markdownToAdf (markdown) {
   const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
   const content = []
   let i = 0
   while (i < lines.length) {
+    const from = i
     const line = lines[i]
-    if (!line.trim()) { i++; continue }
-    const fence = /^ *(```+|~~~+) *([\w+-]*) *$/.exec(line)
-    if (fence) {
+    const fence = fenceOpen(line)
+    if (!line.trim()) i++
+    else if (fence) {
       const body = []
       i++
-      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++])
+      while (i < lines.length && !fenceCloses(lines[i], fence.marker)) body.push(lines[i++])
       i++
       const code = body.join('\n')
-      content.push({ type: 'codeBlock', ...(fence[2] ? { attrs: { language: fence[2] } } : {}), content: code ? [text(code)] : [] })
-      continue
-    }
-    const heading = /^(#{1,6}) +(.*?)(?: +#+)? *$/.exec(line)
-    if (heading) {
+      content.push({ type: 'codeBlock', ...(fence.language ? { attrs: { language: fence.language } } : {}), content: code ? [text(code)] : [] })
+    } else if (HEADING.test(line)) {
+      const heading = HEADING.exec(line)
       content.push({ type: 'heading', attrs: { level: heading[1].length }, content: inline([heading[2]]) })
       i++
-      continue
-    }
-    if (ITEM.exec(line) && ITEM.exec(line)[1].length < 2) {
+    } else if (listStart(line)) {
       const { node, next } = list(lines, i)
       content.push(node)
       i = next
-      continue
+    } else {
+      // A paragraph runs until a blank line or the start of any other block, as the branches
+      // above test for one, so its first line is always taken.
+      const para = []
+      do {
+        para.push(lines[i].replace(/^ +/, ''))
+        i++
+      } while (i < lines.length && lines[i].trim() && !fenceOpen(lines[i]) && !HEADING.test(lines[i]) && !listStart(lines[i]))
+      content.push(paragraph(inline(para)))
     }
-    const para = []
-    while (i < lines.length && lines[i].trim() && !/^ *(```|~~~)/.test(lines[i]) && !/^#{1,6} /.test(lines[i]) && !(ITEM.exec(lines[i]) && ITEM.exec(lines[i])[1].length < 2)) {
-      para.push(lines[i].replace(/^ +/, ''))
-      i++
-    }
-    content.push(paragraph(inline(para)))
+    if (i <= from) throw new Error(`markdownToAdf made no progress at line ${from + 1}: ${JSON.stringify(line)}`)
   }
   return doc(content)
 }

@@ -80,6 +80,29 @@ test('markdownToAdf: a fenced code block keeps its lines and language, markdown 
   assert.deepEqual(markdownToAdf('```\n```'), doc({ type: 'codeBlock', content: [] }))
 })
 
+test('markdownToAdf: an ordered list nested under a bullet keeps its number, and runs of one kind stay one list', () => {
+  assert.deepEqual(markdownToAdf('- steps\n  3. third\n  4. fourth\n- kinds\n  - a\n  1. b\n  2. c'), doc(
+    ul(
+      li(p(t('steps')), { type: 'orderedList', attrs: { order: 3 }, content: [li(p(t('third'))), li(p(t('fourth')))] }),
+      li(p(t('kinds')), ul(li(p(t('a')))), ol(li(p(t('b'))), li(p(t('c'))))),
+    ),
+  ))
+})
+
+test('markdownToAdf: any line opening with three backticks or tildes is a fence, whatever its info string', () => {
+  assert.deepEqual(markdownToAdf('```c#\nvar a = 1;\n```'), doc({ type: 'codeBlock', attrs: { language: 'c#' }, content: [t('var a = 1;')] }))
+  assert.deepEqual(markdownToAdf('```ts title=x\nlet a\n```'), doc({ type: 'codeBlock', attrs: { language: 'ts' }, content: [t('let a')] }))
+  assert.deepEqual(markdownToAdf('  ~~~ foo bar\nx\n  ~~~'), doc({ type: 'codeBlock', attrs: { language: 'foo' }, content: [t('x')] }))
+  assert.deepEqual(markdownToAdf('text\n````\na ``` b\n````'), doc(p(t('text')), { type: 'codeBlock', content: [t('a ``` b')] }))
+})
+
+test('markdownToAdf: three backticks with a backtick after them is inline code in a paragraph, not a fence', () => {
+  const out = markdownToAdf('Run\n```rig new x```\nthen stop.')
+  assert.deepEqual(out.content.map(n => n.type), ['paragraph'])
+  assert.equal(adfToText(out).trim(), 'Run ``rig new x`` then stop.')
+  assert.deepEqual(markdownToAdf('```rig new x```').content.map(n => n.type), ['paragraph'])
+})
+
 test('markdownToAdf: what it does not know stays as plain text', () => {
   assert.deepEqual(markdownToAdf('> quoted\n\n| a | b |'), doc(p(t('> quoted')), p(t('| a | b |'))))
   assert.deepEqual(markdownToAdf(''), doc())
