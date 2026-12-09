@@ -43,8 +43,8 @@ them), Jira (project key, upper case), Linear (team key, upper case, the prefix 
 keys; rig reaches Linear with a personal API key, from `LINEAR_API_KEY` or the dotenv file
 `rig.local.json`'s `linear.keyFile` names), or none.
 For a Jira org, also ask how rig should reach Jira; it is the org's `via` in rig.json:
-- `twg` (the default): the `twg` CLI, 1.3 or newer, on PATH; twg keeps the site and the login
-  itself. `--tracker org=jira:KEY` or `org=jira+twg:KEY`.
+- `twg` (the default): the `twg` CLI, 1.3 or newer, on PATH, moving tickets included; twg keeps
+  the site and the login itself. `--tracker org=jira:KEY` or `org=jira+twg:KEY`.
 - `rest`: Jira Cloud's REST API, nothing installed. It needs the site (`acme.atlassian.net`,
   `site` in rig.json) and, on each machine, an Atlassian account email and API token (made at
   id.atlassian.com): `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or a dotenv file

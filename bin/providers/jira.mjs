@@ -282,7 +282,9 @@ export function make ({ adapter = {} } = {}) {
 const PLACE_TOKEN = 'set JIRA_EMAIL and JIRA_API_TOKEN, or name a dotenv file holding both in rig.local.json\'s jira.keyFile (a secrets tool on this machine may place that file for you; a token is made at id.atlassian.com)'
 
 // The oldest twg whose flags and answers rig is built against (ADR 0001, DESIGN.md decisions
-// 148 and 149: `--output-summary none`, apiVersion 2 answers).
+// 148 and 149: `--output-summary none`, apiVersion 2 answers). Transitions need nothing newer:
+// `get --fields status`, `transitions query --id` and `transition --transition-id` are in twg 1.1.0
+// already (ADR 0007, Consequences).
 export const TWG_MIN = [1, 3]
 
 function checkTwg (v) {

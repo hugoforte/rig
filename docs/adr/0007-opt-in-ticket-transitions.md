@@ -94,6 +94,11 @@ warning.
   move, never as a silently wrong move.
 - rig now writes ticket status, an outward write into a shared system. The opt-in, the dry run
   and the carried-elsewhere rule bound it.
+- Through twg, a move reads the status (`jira workitem get --fields status`), lists what is offered
+  (`jira workitem transitions query --id`) and takes one (`jira workitem transition --id
+  --transition-id`). twg 1.1.0 already has all three, as do 1.3.3, 1.3.4 and 1.4.7 (read off each
+  one's `--help`), so the twg minimum stays 1.3, which `--output-summary none` set, and an org
+  that maps transitions needs no newer twg than one that does not.
 
 ## Rejected
 
