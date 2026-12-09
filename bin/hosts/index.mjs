@@ -61,15 +61,16 @@ export const hostConfigOf = (hosts, org) => {
 const mapProblem = hosts => (hostMapReadable(hosts) ? null
   : `host in rig.json is ${Array.isArray(hosts) ? 'a list' : hosts === null ? 'null' : `a ${typeof hosts}`}, not a map of org to { "kind": … }`)
 
-// What is wrong with an org's `host.<org>`, as a sentence, or null.
-export function hostProblem (hosts, org) {
+// What is wrong with an org's `host.<org>`, as a sentence, or null. `kinds` are the hosts rig
+// knows: every module here, unless a caller holds a registry of its own.
+export function hostProblem (hosts, org, kinds = HOST_KINDS) {
   const whole = mapProblem(hosts)
   if (whole) return whole
   const key = keyOf(hosts, org)
   if (key === undefined) return null
   const config = hosts[key]
-  if (!isMap(config) || !config.kind) return `host.${key} in rig.json has no "kind" (one of ${HOST_KINDS.join(', ')})`
-  if (!HOST_KINDS.includes(config.kind)) return `host.${key} in rig.json names "${config.kind}", which is not a host rig knows (${HOST_KINDS.join(', ')})`
+  if (!isMap(config) || !config.kind) return `host.${key} in rig.json has no "kind" (one of ${kinds.join(', ')})`
+  if (!kinds.includes(config.kind)) return `host.${key} in rig.json names "${config.kind}", which is not a host rig knows (${kinds.join(', ')})`
   return null
 }
 
@@ -84,9 +85,10 @@ export function hostMapProblems (hosts, orgs = []) {
     : `host.${k} in rig.json is for an org rig.json does not list in "orgs", so nothing reads it`))
 }
 
-// The host an org's repos live on, or a RigError naming what rig.json got wrong.
+// The host an org's repos live on, of the registry `ports`, or a RigError naming what rig.json
+// got wrong.
 export function hostOf (ports, hosts, org) {
-  const problem = hostProblem(hosts, org)
+  const problem = hostProblem(hosts, org, Object.keys(ports))
   if (problem) throw new RigError(problem)
   return ports[hostConfigOf(hosts, org).kind]
 }

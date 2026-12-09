@@ -8,11 +8,20 @@
 // `setup()` answers a fresh world each call:
 //   host                 the host, made over the adapter under test
 //   org, name            a repo the host has: private, with the labels `release:minor` and `bug`
-//   seedPr({ branch, base, head, checks, unresolved })   puts an open pull request on that repo,
-//                        `checks` its head's rollup state and `unresolved` how many review
-//                        threads are open on it, and answers its number
+//   seedPr({ branch, base, head, checks, unresolved, firstCommitAt })   puts an open pull request
+//                        on that repo, `checks` its head's rollup state, `unresolved` how many
+//                        review threads are open on it and `firstCommitAt` when its first
+//                        commit was made, and answers its number
+//   site                 the repo's Pages site, as pagesSite answers it
+//   pageWritten(path)    what putPage last wrote at `path` on the repo, or undefined
+//   commit, noCommit     a sha the repo has, and one it does not
+//   cloneTarget()        a directory that does not exist yet, for a clone
+//   refusing()           the same host over an adapter whose every call the host refuses, as
+//                        a signed-out or rate-limited `gh` is refused
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { TrackerError } from '../bin/errors.mjs'
 
 export function hostContract (name, setup) {
   test(`${name}: auth answers ok for a host it is signed in to`, () => {
@@ -78,5 +87,68 @@ export function hostContract (name, setup) {
   test(`${name}: labels lists every label's name`, () => {
     const { host, org, name: repo } = setup()
     assert.deepEqual(host.labels(org, repo), ['release:minor', 'bug'])
+  })
+
+  test(`${name}: prTimeline dates a pull request's first commit, and no review where none was made`, () => {
+    const { host, org, name: repo, seedPr } = setup()
+    const number = seedPr({ branch: 'feat/y', base: 'main', head: 'abc123', unresolved: 0, firstCommitAt: '2026-01-02T03:04:05Z' })
+    assert.deepEqual(host.prTimeline(org, repo, number), { firstCommitAt: '2026-01-02T03:04:05Z', firstReviewAt: null, approvedAt: null })
+  })
+
+  test(`${name}: linkStack makes a stack that stacks lists, and mergeStack lands it up to the PR named`, () => {
+    const { host, org, name: repo, seedPr } = setup()
+    const lower = seedPr({ branch: 'feat/one', base: 'feat/work', head: 'a1', unresolved: 0 })
+    const upper = seedPr({ branch: 'feat/two', base: 'feat/one', head: 'a2', unresolved: 0 })
+    const url = n => host.prByNumber(org, repo, n).url
+    assert.deepEqual(host.stacks(org, repo), [])
+    host.linkStack(org, repo, { base: 'feat/work', urls: [url(lower), url(upper)] })
+    const [stack] = host.stacks(org, repo)
+    assert.deepEqual([stack.open, stack.base, stack.prs, stack.openPrs], [true, 'feat/work', [lower, upper], [lower, upper]])
+    host.mergeStack(org, repo, upper)
+    assert.deepEqual([host.prForBranch(org, repo, 'feat/one').state, host.prForBranch(org, repo, 'feat/two').state], ['MERGED', 'MERGED'])
+  })
+
+  test(`${name}: stackTool says the stack tool is there, with the command asked of it`, () => {
+    const { host } = setup()
+    assert.equal(host.stackTool(), 'ok')
+    assert.equal(host.stackTool('merge'), 'ok')
+  })
+
+  test(`${name}: pagesSite answers the repo's site, and putPage writes a page onto it`, () => {
+    const { host, org, name: repo, site, pageWritten } = setup()
+    assert.deepEqual(host.pagesSite(org, repo), site)
+    assert.equal(host.pagesSite(org, 'absent'), null)
+    host.putPage(org, repo, { branch: site.branch, path: 'pr/7/index.html', content: '<p>page</p>', message: 'Reading page' })
+    assert.equal(pageWritten('pr/7/index.html'), '<p>page</p>')
+  })
+
+  test(`${name}: commitExists says whether the repo has a commit`, () => {
+    const { host, org, name: repo, commit, noCommit } = setup()
+    assert.equal(host.commitExists(org, repo, commit), true)
+    assert.equal(host.commitExists(org, repo, noCommit), false)
+  })
+
+  test(`${name}: createRepo makes a repo repoExists then finds, and clone checks one out`, () => {
+    const { host, org, name: repo, cloneTarget } = setup()
+    host.createRepo(`${org}/made`, { source: cloneTarget(), description: 'a data root' })
+    assert.equal(host.repoExists(`${org}/made`), true)
+    const target = cloneTarget()
+    host.clone(`${org}/${repo}`, target)
+    assert.ok(fs.existsSync(target), 'cloned')
+    assert.throws(() => host.clone(`${org}/absent`, cloneTarget()), TrackerError)
+  })
+
+  test(`${name}: a host that will not answer throws a TrackerError, and never reads as not found`, () => {
+    const { org, name: repo, refusing } = setup()
+    const host = refusing()
+    for (const call of [
+      () => host.repo(org, repo), () => host.repoExists(`${org}/${repo}`), () => host.prForBranch(org, repo, 'feat/x'),
+      () => host.prsOnto(org, repo, 'main'), () => host.labels(org, repo), () => host.stacks(org, repo),
+      () => host.pagesSite(org, repo), () => host.commitExists(org, repo, 'abc123'),
+      () => host.createPr(org, repo, { branch: 'feat/x', base: 'main', title: 't', body: 'b' }),
+    ]) assert.throws(call, TrackerError, String(call))
+    // The two that have no not-found answer say they could not tell.
+    assert.equal(host.prReview(org, repo, 1), null)
+    assert.equal(host.prReadiness(org, repo, 1), null)
   })
 }
