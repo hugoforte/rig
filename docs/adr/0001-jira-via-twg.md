@@ -14,6 +14,10 @@ org chooses how rig reaches Jira with `tracker.<org>.via` in rig.json, `twg` (th
 default when `via` is absent) or `rest` (Jira Cloud's REST API, `bin/jira-rest.mjs`). twg stays
 one option, not the built-in one. The rest of this ADR still describes the twg way in.
 
+Amended 2026-12-09 by [ADR 0007](0007-opt-in-ticket-transitions.md): "rig never transitions a
+Jira ticket" below holds only for an org that maps no `transitions` in rig.json. An org that maps
+rig's moments to its own states has rig move the ticket there.
+
 ## Context
 
 Decision 29 held that rig authenticates to nothing but git and never talks to Jira: the
