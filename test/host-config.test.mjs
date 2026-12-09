@@ -75,6 +75,21 @@ test('rig pr refuses a work with one org on a host rig does not know before it o
   } finally { fs.writeFileSync(rigJson, original) }
 })
 
+test('a GitHub Issues ticket\'s repo is asked of GitHub, whatever host rig.json names for its owner', () => {
+  // The tickets live in an issue repo of another owner, which rig.json gives a host rig does not
+  // know: an issue is on GitHub wherever that owner's code is, so nothing asks that host.
+  const state = m.github()
+  state.repos['tickets/planning'] = { language: '', visibility: 'private', prs: [], issues: [] }
+  m.setGithub(state)
+  const r = withHost({ tickets: { kind: 'paper' } }, () => {
+    fs.writeFileSync(rigJson, JSON.stringify({ ...JSON.parse(fs.readFileSync(rigJson, 'utf8')), tracker: { acme: { kind: 'github', repo: 'tickets/planning' } } }, null, 2))
+    return rig(['new', 'issued', '--title', 'Issued work', '--type', 'feat', '--ticket', '--org', 'acme'], { input: 'The brief.' })
+  })
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /host\.tickets/)
+  assert.match(r.out, /ticket tickets\/planning#1/)
+})
+
 test('a host kind rig does not know is refused at the first call that reaches the org\'s host', () => {
   const r = withHost({ acme: { kind: 'paper' } }, () => rig(['page', 'https://github.com/acme/billing/pull/1']))
   assert.notEqual(r.code, 0)

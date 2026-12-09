@@ -1520,6 +1520,11 @@ function visibilityOn (on, spec) {
 // An org's repo's visibility, on the host the config of the data root holding the org names.
 const visibilityOf = (cfg, spec) => visibilityOn(hostFor(spec.split('/')[0], cfg), spec)
 
+// The host a tracker's repo is on. The one tracker that names a repo is GitHub Issues, and an
+// issue is on GitHub wherever its owner's code is, so it is the default host, never
+// `host.<owner>`: the owner may be no org of rig.json's at all.
+const issueHost = () => host()
+
 // A data root with no remote is private: nobody but this machine can read it. One GitHub does
 // not host answers `elsewhere`, since nothing says who can read it. The data root's own repo is
 // on the default host, whatever rig.json says of its owner as an org.
@@ -1537,16 +1542,17 @@ const dataRootSpec = (root = dataRoot()) => host().specOf(dataRemoteUrl(root))
 // path in it, and GitHub keeps a body's edit history, so a link published cannot be taken back.
 // A data root hosted elsewhere is never linked. Null when GitHub would not say for either side,
 // which callers treat as no.
-function mayLink (cfg, spec, dataRootDir = dataRoot()) {
-  const [here, root] = [visibilityOf(cfg, spec), dataRootVisibility(dataRootDir)]
+// `on` is the host `spec` is on, where it is not its owner's (a tracker's repo: `issueHost`).
+function mayLink (cfg, spec, dataRootDir = dataRoot(), on = null) {
+  const [here, root] = [on ? visibilityOn(on, spec) : visibilityOf(cfg, spec), dataRootVisibility(dataRootDir)]
   if (root === 'elsewhere') return false
   return here && root ? REACH.indexOf(here) <= REACH.indexOf(root) : null
 }
 
 // `mayLink` for text about to be written, saying once, of whichever side GitHub would not answer
 // for, that the link is left out: a link left out costs a click.
-function linkOrSay (cfg, spec) {
-  const may = mayLink(cfg, spec)
+function linkOrSay (cfg, spec, on = null) {
+  const may = mayLink(cfg, spec, dataRoot(), on)
   if (may !== null) return may
   // Named for the side GitHub would not answer for: the data root once, whatever the target.
   const rootUnknown = dataRootVisibility() === null
@@ -1580,7 +1586,7 @@ function ticketOffPr (cfg, work, key, spec) {
     return org.toLowerCase() === owner ? null : { why: `its tracker is ${org}'s, not ${spec.split('/')[0]}'s` }
   }
   if (repo.toLowerCase() === spec.toLowerCase()) return null
-  const there = visibilityOf(cfg, repo)
+  const there = visibilityOn(issueHost(), repo)
   if (there === 'public') return null
   if (!there) return unsaid(repo)
   if (repo.split('/')[0].toLowerCase() !== owner) return { why: `it is ${there} to another owner` }
@@ -1605,7 +1611,7 @@ const ticketBody = (work, prose, { link }) => [
 // governs that answers (`linkScope`), and always where no place does.
 const mayLinkOn = (cfg, tracker, key) => {
   const scope = tracker.linkScope(key)
-  return scope ? linkOrSay(cfg, scope) : true
+  return scope ? linkOrSay(cfg, scope, issueHost()) : true
 }
 
 // What `tracker.<org>` lacks for `rig new --ticket` to create in it, and what the create's
@@ -1632,7 +1638,7 @@ function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields = [],
   for (const line of tracker.ignoredOptions({ fields, parent })) warn(line)
   const input = {
     config: t, summary: work.title || work.id, brief, fields, parent,
-    ticketBody: (prose, opts) => ticketBody(work, prose, opts), linkOrSay: spec => linkOrSay(cfg, spec),
+    ticketBody: (prose, opts) => ticketBody(work, prose, opts), linkOrSay: spec => linkOrSay(cfg, spec, issueHost()),
   }
   if (dryRun) {
     for (const line of tracker.previewCreate(input)) say(line)
