@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hostContract } from './host-contract.mjs'
 import { githubViaGh, githubInMemory } from '../bin/github.mjs'
-import { make as makeGithub, cloneUrl, specOf, changelogUrl, prFromUrl as githubPr } from '../bin/hosts/github.mjs'
+import { make as makeGithub, PR_STATE_WORDS, CHECKS_WORDS, DECISION_WORDS, MERGEABLE_WORDS, cloneUrl, specOf, changelogUrl, prFromUrl as githubPr } from '../bin/hosts/github.mjs'
 import { hostPorts, hostOf, hostProblem, hostMapProblems, hostConfigOf, prFromUrl, HOST_KINDS, DEFAULT_HOST } from '../bin/hosts/index.mjs'
 import { RigError } from '../bin/errors.mjs'
 
@@ -36,6 +36,11 @@ const cloneTarget = () => path.join(scratch, `clone-${++made}`)
 
 // ------------------------------------------------------------------ GitHub
 
+// Every word GitHub says of a pull request, to the rig word it means, and a GitHub word for a
+// rig word, for a seed.
+const GITHUB_WORDS = { state: PR_STATE_WORDS, checks: CHECKS_WORDS, decision: DECISION_WORDS, mergeable: MERGEABLE_WORDS }
+const githubSaid = (kind, word) => Object.keys(GITHUB_WORDS[kind]).find(said => GITHUB_WORDS[kind][said] === word)
+
 // Canned GitHub as the in-memory adapter reads it: one repo, with labels, a Pages site, a commit
 // it lacks, and a real repo to clone from.
 const inMemoryState = () => ({ repos: { [SPEC]: { visibility: 'private', labels: [...LABELS], prs: [], pages: { ...SITE }, commitsAbsent: [NO_COMMIT], source: SOURCE } } })
@@ -48,10 +53,12 @@ hostContract('github over githubInMemory', () => {
     host,
     org: ORG,
     name: NAME,
-    seedPr ({ branch, base, head, checks, unresolved, firstCommitAt }) {
+    words: GITHUB_WORDS,
+    said: githubSaid,
+    seedPr ({ branch, base, head, checks, unresolved, firstCommitAt, state = 'OPEN', decision, mergeable }) {
       const number = prs().length + 1
       prs().push({
-        number, branch, base, head, state: 'OPEN', url: `https://github.com/${SPEC}/pull/${number}`, title: branch, body: '',
+        number, branch, base, head, state, ...(decision ? { reviewDecision: decision } : {}), ...(mergeable ? { mergeable } : {}), url: `https://github.com/${SPEC}/pull/${number}`, title: branch, body: '',
         ...(checks ? { checks } : {}), reviewThreads: Array.from({ length: unresolved }, () => ({ resolved: false })),
         commits: firstCommitAt ? [firstCommitAt] : [],
       })
@@ -97,7 +104,7 @@ function cannedGh () {
     const found = pr(field(args, 'number'))
     if (/mergeQueue/.test(query)) return answer('false')
     if (!found) return answer({ code: 1, err: 'GraphQL: Could not resolve to a PullRequest' })
-    if (/isDraft/.test(query)) return answer(JSON.stringify({ draft: false, decision: null, requested: 0, mergeable: 'MERGEABLE', head: found.head, checks: found.checks ?? null }))
+    if (/isDraft/.test(query)) return answer(JSON.stringify({ draft: false, decision: found.decision ?? null, requested: 0, mergeable: found.mergeable ?? 'MERGEABLE', head: found.head, checks: found.checks ?? null }))
     return answer(`${found.unresolved} ${found.checks ?? 'NONE'}\n`)
   }
   const api = (args, input) => {
@@ -202,9 +209,11 @@ hostContract('github over githubViaGh with canned gh answers', () => {
     host: makeGithub({ adapter: () => adapter }),
     org: ORG,
     name: NAME,
-    seedPr ({ branch, base, head, checks, unresolved, firstCommitAt }) {
+    words: GITHUB_WORDS,
+    said: githubSaid,
+    seedPr ({ branch, base, head, checks, unresolved, firstCommitAt, state = 'OPEN', decision, mergeable }) {
       const number = gh.prs.length + 1
-      gh.prs.push({ number, branch, base, head, checks, unresolved, firstCommitAt, state: 'OPEN', url: `https://github.com/${SPEC}/pull/${number}`, title: branch, body: '' })
+      gh.prs.push({ number, branch, base, head, checks, unresolved, firstCommitAt, state, decision, mergeable, url: `https://github.com/${SPEC}/pull/${number}`, title: branch, body: '' })
       return number
     },
     site: SITE,
@@ -301,6 +310,17 @@ test('a host map names its problems beyond the listed orgs: a kind of its own, a
     'host in rig.json has a "kind" of its own: it maps each org to its host, as host.<org>: { "kind": … }',
     'host.beta in rig.json is for an org rig.json does not list in "orgs", so nothing reads it',
   ])
+})
+
+test('the core names no GitHub state: a pull request, its checks and its review reach it in rig words', () => {
+  // Every word GitHub's PullRequestState, StatusState, CheckConclusionState,
+  // PullRequestReviewDecision, PullRequestReviewState, MergeableState and MergeStateStatus say,
+  // quoted however a comparison or a comment would quote it.
+  const github = /['"`](OPEN|MERGED|CLOSED|SUCCESS|FAILURE|ERROR|PENDING|EXPECTED|NEUTRAL|SKIPPED|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STALE|STARTUP_FAILURE|APPROVED|CHANGES_REQUESTED|REVIEW_REQUIRED|COMMENTED|DISMISSED|MERGEABLE|CONFLICTING|UNKNOWN|CLEAN|DIRTY|BLOCKED|BEHIND|UNSTABLE|HAS_HOOKS|DRAFT)['"`]/
+  const core = ['rig.mjs', 'doctor.mjs', 'next.mjs', 'phase.mjs', 'stages.mjs', 'workstate.mjs', 'dash.mjs']
+  const hits = core.flatMap(file => fs.readFileSync(path.join(ROOT, 'bin', file), 'utf8').split('\n')
+    .flatMap((line, i) => github.test(line) ? [`${file}:${i + 1}: ${line.trim()}`] : []))
+  assert.deepEqual(hits, [], 'a host\'s words are mapped to rig\'s in bin/hosts/ (DESIGN.md decision 244)')
 })
 
 test('bin/rig.mjs calls no host adapter and writes no host URL: the host port does', () => {

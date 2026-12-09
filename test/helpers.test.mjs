@@ -568,7 +568,7 @@ test('prTiming: a lookup GitHub refused is an error, never a work with no first 
     process.env.RIG_FAKE_GITHUB = stateFile
     // `{}`: a data root whose rig.json names no host, so acme is on the default one.
     const answer = prTiming({}, { org: 'acme', repo: 'billing', base: 'main', path: path.join(tmp, 'gone') },
-      { number: 12, state: 'MERGED' })
+      { number: 12, state: 'merged' })
     assert.equal(answer.firstCommitAt, null)
     assert.match(answer.error, /gh not found on PATH/)
 
@@ -579,7 +579,7 @@ test('prTiming: a lookup GitHub refused is an error, never a work with no first 
     // once and memoized for the life of the process, so a second in-process fixture in this
     // file would be silently ignored.
     const { record, error } = terminalPr({}, { org: 'acme', repo: 'billing', base: 'main', path: path.join(tmp, 'gone') },
-      { number: 12, url: 'u', state: 'MERGED', openedAt: 'o', mergedAt: 'm' })
+      { number: 12, url: 'u', state: 'merged', openedAt: 'o', mergedAt: 'm' })
     assert.equal(record, undefined)
     assert.match(error, /gh not found on PATH/)
   } finally {

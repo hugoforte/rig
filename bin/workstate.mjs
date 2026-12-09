@@ -3,7 +3,7 @@
 // `repoState` in rig.mjs gathers the facts about one attached repo — dirty, unpushed, the
 // PR, whether the worktree is still there. Until this module existed, four readers each
 // turned those facts into a judgement with a different rule: `list` said done when every PR
-// was merged and nothing was dirty, `close` refused on dirty/ahead/OPEN and shrugged at a
+// was merged and nothing was dirty, `close` refused on dirty/ahead/open and shrugged at a
 // repo with no PR at all, the ticket write-back counted a missing worktree as unmerged, and
 // `status` printed the raw fields. So `rig list` could decline to say "safe to close" for a
 // work `rig close` then closed, and a third rule left the issue open afterwards.
@@ -19,9 +19,9 @@
 //   | commits on a detached HEAD only | yes                   | no             |
 //   | unpushed > 0                    | yes                   | no             |
 //   | distance unknown                | yes                   | no             |
-//   | PR OPEN                         | yes                   | no             |
+//   | PR open                         | yes                   | no             |
 //   | PR state unknown                | yes                   | no             |
-//   | PR MERGED, live or recorded     | no — it settles the branch | yes       |
+//   | PR merged, live or recorded     | no — it settles the branch | yes       |
 //   | no PR at all, tree clean        | no                    | no             |
 //   | worktree missing                | no, on its own        | judged on its PR |
 //
@@ -31,7 +31,7 @@
 //      as a squash and GitHub deletes the head branch: the upstream ref disappears, the
 //      pre-squash commits are nowhere on the base, and the distance reads either as unpushed
 //      commits or as unmeasurable, forever. Both are the same false refusal (#52), and once
-//      the PR is `MERGED` neither is a question worth asking. Working-tree cleanliness is
+//      the PR is `merged` neither is a question worth asking. Working-tree cleanliness is
 //      *not* settled by a merge — a merge says where the commits went, not what is still
 //      unsaved in the tree — so `dirty` blocks regardless.
 //   2. **A missing worktree is not a verdict.** It means the tree is gone; judge the PR.
@@ -44,7 +44,7 @@
 
 import { unknownStages } from './stages.mjs'
 
-const MERGED = 'MERGED'
+const MERGED = 'merged'
 
 // A record under `repos[].branches[].pr` exists only for a merged PR (DESIGN.md decision 60),
 // so reading it back needs no lookup and no stored `state` — the reader knows it. Presented in
@@ -97,7 +97,7 @@ function repoVerdict (entry, s, branch) {
   if (!merged) {
     if (v.unpushed) block('unpushed', `${repo}: ${v.unpushed} unpushed commit(s)`)
     if (v.distanceUnknown) block('distance-unknown', `${repo}: commits unknown (${v.distanceUnknown})`)
-    if (pr && pr.state === 'OPEN') block('pr-open', `${repo}: PR #${pr.number} still open`)
+    if (pr && pr.state === 'open') block('pr-open', `${repo}: PR #${pr.number} still open`)
     if (prUnknown) block('pr-unknown', `${repo}: PR state unknown (${prUnknown})`)
   }
   return v
@@ -106,7 +106,7 @@ function repoVerdict (entry, s, branch) {
 // Why a ticket is not being closed, in the PR's own terms. A missing worktree is never the
 // answer here (rule 2): what is asked of a repo is what happened to its pull request.
 const describe = v =>
-  `${v.repo} (${v.prUnknown ? 'PR state unknown' : v.pr ? `PR #${v.pr.number} ${v.pr.state.toLowerCase()}` : 'no PR'})`
+  `${v.repo} (${v.prUnknown ? 'PR state unknown' : v.pr ? `PR #${v.pr.number} ${v.pr.state}` : 'no PR'})`
 
 // One line, for the ticket write-back. Empty exactly when the work is done, so a caller can
 // print it without deciding anything again.
@@ -146,7 +146,7 @@ function reasonFor (repos, blockers, done) {
 export function workState (work, states = [], { stages = [] } = {}) {
   const entries = work.repos || []
   const repos = entries.map((entry, i) => repoVerdict(entry, states[i] || {}, work.branch))
-  const slices = stages.flatMap(st => st.prs.filter(pr => pr.state === 'OPEN').map(pr => ({
+  const slices = stages.flatMap(st => st.prs.filter(pr => pr.state === 'open').map(pr => ({
     repo: pr.repo,
     kind: 'stage-pr-open',
     message: `${pr.repo}: stage ${st.branch} still has PR #${pr.number} open`,

@@ -60,7 +60,7 @@ test('the squash merge lands the work under a new sha and deletes the head branc
   gitMust(dest, 'fetch', '-q', '--prune', 'origin')
   assert.notEqual(git(dest, 'rev-parse', '--abbrev-ref', '@{u}').status, 0, 'the upstream ref went with the branch')
   const out = rig(['status', '--work', 'squashed']).out
-  assert.match(out, /#5 MERGED/)
+  assert.match(out, /#5 merged/)
   assert.match(out, /commits 1 ahead/,
     'git reads the squashed commit as outstanding — which is what `close` used to refuse on')
 })

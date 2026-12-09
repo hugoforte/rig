@@ -22,10 +22,25 @@
 //   stackTool(command)   whether this machine's stack tool is installed and has `command`: a
 //                        fact of the machine, not of any repo, so the core asks it of `host()`
 //   pagesSite, putPage, commitExists        the Pages site a reading page is published to
-// The calls carry the adapter's contract unchanged: what each answers, and which throw a
-// TrackerError when the host could not say (bin/github.mjs's header).
+// The calls carry the adapter's contract: what each answers, and which throw a TrackerError when
+// the host could not say (bin/github.mjs's header). The one thing a host changes is the words:
+// every state below reaches the core in rig's words, never the host's (DESIGN.md decision 244).
 import { RigError } from '../errors.mjs'
 import * as github from './github.mjs'
+
+// rig's words for what a host says about a pull request. Each host maps its own words to these.
+//   PR_STATES       a PR's `state`: open (drafts included, `draft` is a flag of its own),
+//                   merged, or closed without merging
+//   CHECKS_STATES   the head commit's checks, rolled up: passing, failing, or pending (still
+//                   running, or required and not reported); null where none are set up
+//   DECISIONS       the review decision a branch rule asks for: approved, changes-requested or
+//                   review-required; null where no rule asks for one
+//   MERGEABLE       whether the PR merges into its base cleanly: mergeable, conflicting, or
+//                   unknown while the host is still working it out
+export const PR_STATES = Object.freeze(['open', 'merged', 'closed'])
+export const CHECKS_STATES = Object.freeze(['passing', 'failing', 'pending'])
+export const DECISIONS = Object.freeze(['approved', 'changes-requested', 'review-required'])
+export const MERGEABLE = Object.freeze(['mergeable', 'conflicting', 'unknown'])
 
 const MODULES = [github]
 

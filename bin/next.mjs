@@ -73,7 +73,7 @@ const HEAVY = 3
 //                  show as one stack; empty where GitHub would not list its stacks
 //   reviews        one `{ repo, unresolved, checks }` per repo whose work-branch PR is open: how
 //                  many of its review threads are unresolved and its head commit's check rollup
-//                  (`SUCCESS`, `PENDING`, `FAILURE`, …, or null where none are set up); both
+//                  (`passing`, `pending` or `failing`, rig's words, or null where none are set up); both
 //                  null where GitHub would not say. A failing one also carries its `base` and
 //                  `behind`, how many commits the base has that the branch does not, read off
 //                  a fresh fetch; null where git could not count them
@@ -135,7 +135,7 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
   // missing is the thing most worth saying rather than a reason to say less. Only for a repo
   // that can still come back — a pull request that merged or closed usually took its branch
   // with it, and `rig restore` has already said so once.
-  const away = repos.filter(r => r.missing && !r.merged && r.pr?.state !== 'CLOSED')
+  const away = repos.filter(r => r.missing && !r.merged && r.pr?.state !== 'closed')
   if (away.length) {
     out.push(offer(phase, `${away.map(r => r.repo).join(', ')} ${away.length === 1 ? 'is' : 'are'} not on this machine — put back from the record`, `rig restore ${work.id}`))
   }
@@ -205,7 +205,7 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
       // Whether each PR is ready is the command's to say: asking here would cost a lookup per
       // stage on every `rig next` of a staged work.
       // In every repo that carries it, since the command refuses a repo where it has no PR open.
-      const inEveryRepo = st => st.repos.every(repo => st.prs.some(pr => pr.repo === repo && ['OPEN', 'MERGED'].includes(pr.state)))
+      const inEveryRepo = st => st.repos.every(repo => st.prs.some(pr => pr.repo === repo && ['open', 'merged'].includes(pr.state)))
       if (stack.every(st => st.landed || st.withdrawn || (st.open && !st.prUnknown && inEveryRepo(st)))) {
         out.push(offer('reviewing', 'every stage still to land is up for review — once each has passed its review, land them in the work branch', 'rig stage --land'))
       }
@@ -331,7 +331,7 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
   // the record, because nothing on GitHub says a design chose a review or that one happened.
   // Asked only of open PRs: a phase of `reviewing` can be a PR closed unmerged, or one repo
   // merged beside another never opened, and neither has anything to review or hand over.
-  const openPrs = phase === 'reviewing' ? repos.filter(r => r.pr?.state === 'OPEN') : []
+  const openPrs = phase === 'reviewing' ? repos.filter(r => r.pr?.state === 'open') : []
   if (openPrs.length) {
     const reviewOf = r => reviews.find(t => t.repo === r.repo)
     const open = reviews.filter(t => t.unresolved > 0)
@@ -354,7 +354,7 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
     // beside it as a possible cause and never as the cause: a moved base is ordinary in a busy
     // repo, and only a failure in code the diff never touched is a stale base's. The merge is a
     // command only on the work branch, so it never lands on a stage checked out instead.
-    const failing = openPrs.filter(r => ['FAILURE', 'ERROR'].includes(reviewOf(r)?.checks))
+    const failing = openPrs.filter(r => reviewOf(r)?.checks === 'failing')
     const moved = failing.filter(r => reviewOf(r).behind > 0)
     for (const r of moved) {
       const { base, behind } = reviewOf(r)
@@ -369,7 +369,7 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
     }
     // Neither green nor failing — running, or required and never reported. Said, because the
     // hand-over waits on it, and a wait nothing names reads as "nothing to suggest".
-    const unreported = openPrs.filter(r => ![null, 'SUCCESS', 'FAILURE', 'ERROR'].includes(reviewOf(r)?.checks ?? null))
+    const unreported = openPrs.filter(r => reviewOf(r)?.checks === 'pending')
     if (unreported.length) {
       out.push(offer('reviewing', `${unreported.map(r => `${r.repo} (${reviewOf(r).checks})`).join(', ')}: the PR's checks have not all reported — it is handed over once they pass`))
     }
@@ -377,9 +377,9 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
     // local left, or that nobody could count, including on a landed stage; no stage still to
     // come, no PR body behind the record, and no sibling PR closed without merging, since the
     // work cannot land as a whole while one is.
-    const green = openPrs.every(r => [null, 'SUCCESS'].includes(reviewOf(r)?.checks ?? null))
+    const green = openPrs.every(r => [null, 'passing'].includes(reviewOf(r)?.checks ?? null))
     const pending = dirty.length || unpushed.length || stranded.length || awaiting.length || prStale.length || (stack.length && nextStage(stack)) ||
-      repos.some(r => !r.merged && (r.missing || r.unpushed === null || r.pr?.state === 'CLOSED'))
+      repos.some(r => !r.merged && (r.missing || r.unpushed === null || r.pr?.state === 'closed'))
     if (work.designedAt && resolved && !adversarial && green && !pending) {
       out.push(offer('reviewing', 'the PR is ready for a human reviewer — hand it over'))
     }

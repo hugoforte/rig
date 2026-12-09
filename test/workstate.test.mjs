@@ -25,8 +25,8 @@ const work = (...entries) => ({
   })),
 })
 const clean = extra => ({ missing: false, dirty: 0, ahead: 0, behind: 0, pr: null, ...extra })
-const openPr = { number: 7, state: 'OPEN', url: 'https://github.com/acme/billing/pull/7' }
-const mergedPr = { number: 7, state: 'MERGED', url: 'https://github.com/acme/billing/pull/7', mergedAt: '2026-09-01T00:00:00Z' }
+const openPr = { number: 7, state: 'open', url: 'https://github.com/acme/billing/pull/7' }
+const mergedPr = { number: 7, state: 'merged', url: 'https://github.com/acme/billing/pull/7', mergedAt: '2026-09-01T00:00:00Z' }
 const record = { number: 7, url: 'https://github.com/acme/billing/pull/7', openedAt: '2026-08-30T00:00:00Z', firstCommitAt: '2026-08-29T00:00:00Z', mergedAt: '2026-09-01T00:00:00Z' }
 
 // One repo called billing, with whatever state the row under test describes.
@@ -135,7 +135,7 @@ test('a merged PR whose worktree is gone is done, with nothing in the way', () =
 test('a recorded merged PR settles the branch with no lookup at all', () => {
   const v = one(clean({ pr: null }), { pr: record })
   assert.equal(v.repos[0].merged, true)
-  assert.equal(v.repos[0].pr.state, 'MERGED')
+  assert.equal(v.repos[0].pr.state, 'merged')
   assert.equal(v.repos[0].pr.recorded, true, 'so no reader mistakes it for a fresh lookup')
   assert.equal(v.done, true)
 })

@@ -36,8 +36,8 @@
 // gh. Which is what makes a five-deep stack across three repos a fixture rather than a
 // scenario someone has to build.
 
-const MERGED = 'MERGED'
-const OPEN = 'OPEN'
+const MERGED = 'merged'
+const OPEN = 'open'
 
 // The stages a work has declared, in the order the branches are actually stacked — never in
 // the order the array happens to be in. `chains` is one entry per repo: the branches that
@@ -127,7 +127,7 @@ export function stageState (stage, perRepo = []) {
     adrift: stage.adrift === true,
     // Up for review while any repo's PR is **open**, and landed only when every repo that
     // carries the stage has merged it — the same all-or-nothing rule `workState` uses for a
-    // work, scoped to one slice of it. CLOSED is neither: a stage somebody gave up on is not
+    // work, scoped to one slice of it. closed is neither: a stage somebody gave up on is not
     // one waiting for a reviewer, which is what "not merged" said before. Never landed while a
     // repo GitHub would not answer for may still hold it open.
     open: prs.some(r => r.pr.state === OPEN),

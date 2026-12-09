@@ -72,7 +72,7 @@ export function reduceWork (work) {
   const prs = repos.map(r => r.pr).filter(Boolean)
   const orgs = [...new Set(repos.map(r => r.org).filter(Boolean))]
 
-  const merged = repos.length > 0 && prs.length === repos.length && prs.every(p => p.state === 'MERGED')
+  const merged = repos.length > 0 && prs.length === repos.length && prs.every(p => p.state === 'merged')
   const firstCommitAt = earliest(repos.map(r => r.firstCommitAt))
   const mergedAt = merged ? latest(prs.map(p => p.mergedAt)) : null
 

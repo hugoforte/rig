@@ -794,7 +794,7 @@ test('status and list read the PR for the work branch from GitHub', () => {
   assert.equal(g.status, 0, g.stderr)
   let r = rig(['status', '--work', 'old'])
   assert.equal(r.code, 0, r.out)
-  assert.match(r.out, /pr\s+#12 MERGED https:\/\/github\.com\/acme\/billing\/pull\/12/)
+  assert.match(r.out, /pr\s+#12 merged https:\/\/github\.com\/acme\/billing\/pull\/12/)
   r = rig(['list'])
   assert.match(r.out, /PR #12 merged/)
   assert.match(r.out, /safe to `rig close`/)
@@ -1388,7 +1388,7 @@ test('acceptance: with gh unavailable, rig list --json still emits complete PR t
     assert.equal(checkout.pr.mergedAt, '2026-02-05T00:00:00Z')
     assert.equal(checkout.pr.approvedAt, '2026-02-03T00:00:00Z')
     assert.equal(checkout.firstCommitAt, '2026-01-30T09:00:00Z')
-    assert.equal(checkout.pr.state, 'MERGED', 'a record exists only for a merged PR, and says so')
+    assert.equal(checkout.pr.state, 'merged', 'a record exists only for a merged PR, and says so')
     assert.ok(!('prUnknown' in checkout), 'a stored record needs no GitHub call, so there is nothing to refuse')
   }
   // The point of the payload is the page. Rendering it is what proves the work did not

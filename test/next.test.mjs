@@ -89,7 +89,7 @@ test('the pickup offer clears on the pickup\'s first commit', () => {
 })
 
 test('a landed work is offered no pickup: there is nothing left to start', () => {
-  const merged = repo('a', { merged: true, pr: { number: 1, state: 'MERGED' } })
+  const merged = repo('a', { merged: true, pr: { number: 1, state: 'merged' } })
   const out = nextFor({ work: work({ repos: attached('a'), designedAt: AT }), repos: [merged], handoffAt: '2026-10-04T12:00:00Z', lastCommitAt: '2026-10-04T11:00:00Z' })
   assert.ok(!commands(out).includes('rig prompt pickup'))
 })
@@ -287,7 +287,7 @@ test('and not twice — a plan that exists is not offered again', () => {
 test('a partly merged work says what is still out', () => {
   const out = nextFor({
     work: work({ repos: attached('a', 'b'), designedAt: AT }),
-    repos: [repo('a', { merged: true, pr: { number: 1, state: 'MERGED' } }), repo('b', { unpushed: 1 })],
+    repos: [repo('a', { merged: true, pr: { number: 1, state: 'merged' } }), repo('b', { unpushed: 1 })],
   })
   assert.match(says(out), /1 of 2 merged — still out: b/)
 })
@@ -295,7 +295,7 @@ test('a partly merged work says what is still out', () => {
 test('everything merged and clean is offered the close', () => {
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT }),
-    repos: [repo('a', { merged: true, pr: { number: 1, state: 'MERGED' } })],
+    repos: [repo('a', { merged: true, pr: { number: 1, state: 'merged' } })],
   })
   assert.ok(commands(out).includes('rig close'))
 })
@@ -303,7 +303,7 @@ test('everything merged and clean is offered the close', () => {
 test('everything merged but a dirty tree is not offered the close', () => {
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT }),
-    repos: [repo('a', { merged: true, pr: { number: 1, state: 'MERGED' }, dirty: 1 })],
+    repos: [repo('a', { merged: true, pr: { number: 1, state: 'merged' }, dirty: 1 })],
   })
   assert.ok(!commands(out).includes('rig close'))
   assert.match(says(out), /uncommitted changes/)
@@ -539,15 +539,15 @@ test('it only ever offers: nothing it says is a warning or a reproach', () => {
     { work: work({ repos: attached('a', 'b', 'c'), designedAt: AT }), repos: [repo('a'), repo('b'), repo('c')] },
     { work: work({ repos: attached('a'), stops: [] }), repos: [repo('a')] },
     { work: work({ repos: attached('a'), designedAt: AT }), repos: [repo('a')], handoffAt: AT, lastCommitAt: null },
-    { ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'FAILURE', base: 'main', behind: 3 }] },
-    { ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'FAILURE', base: 'main', behind: 0 }] },
+    { ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'failing', base: 'main', behind: 3 }] },
+    { ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'failing', base: 'main', behind: 0 }] },
     { work: work({ repos: attached('a', 'b', 'c'), designedAt: AT, adversarial: true, stops: [], agentDecided: ['design'] }), repos: [repo('a'), repo('b'), repo('c')] },
     { work: work({ repos: attached('a', 'b'), designedAt: AT }), repos: [repo('a', { pushed: true }), repo('b', { pushed: true })], verification: [{ repo: 'a', state: 'stale' }, { repo: 'b', state: 'unverified' }] },
     { work: work({ repos: attached('a', 'b', 'c'), stops: [] }), repos: [repo('a'), repo('b'), repo('c')] },
     { work: work({ repos: attached('a'), designedAt: AT, adversarial: true, agentDecided: ['repos', 'design'] }), repos: [repo('a')] },
     {
       work: work({ repos: attached('a'), designedAt: AT }),
-      repos: [repo('a', { merged: true, pr: { number: 1, state: 'MERGED' } })],
+      repos: [repo('a', { merged: true, pr: { number: 1, state: 'merged' } })],
     },
   ]
   for (const s of shapes) {
@@ -628,7 +628,7 @@ test('the catalogue offer comes above rig close, which ends the window it exists
   // worktrees. Same argument as ranking uncommitted changes first.
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT }),
-    repos: [repo('a', { merged: true, pr: { state: 'MERGED' } })],
+    repos: [repo('a', { merged: true, pr: { state: 'merged' } })],
     drafts: ['a'],
   })
   const order = out.map(o => o.says)
@@ -699,7 +699,7 @@ test('several neighbours are one offer, not one each', () => {
 test('nothing is offered once the work is up for review — attaching a repo then is a different decision', () => {
   const out = nextFor({
     work: work({ repos: attached('billing'), designedAt: AT }),
-    repos: [repo('billing', { pr: { number: 7, state: 'OPEN' }, pushed: true })],
+    repos: [repo('billing', { pr: { number: 7, state: 'open' }, pushed: true })],
     neighbours: [near('orders', 'billing')],
   })
   assert.doesNotMatch(says(out), /talks to/)
@@ -735,8 +735,8 @@ test('with no neighbour to offer, the floor still says the code is yours to writ
 // the worktrees are still on disk, because a lesson for a repo has to be committed in one.
 // `rig close` cannot ask it for the reason it cannot ask for catalogue corrections.
 
-const inReview = () => repo('a', { pr: { number: 1, state: 'OPEN' } })
-const landed = () => repo('a', { merged: true, pr: { number: 1, state: 'MERGED' } })
+const inReview = () => repo('a', { pr: { number: 1, state: 'open' } })
+const landed = () => repo('a', { merged: true, pr: { number: 1, state: 'merged' } })
 
 test('a work under review is offered the lesson review', () => {
   const out = nextFor({ work: work({ repos: attached('a'), designedAt: AT }), repos: [inReview()] })
@@ -779,7 +779,7 @@ test('a work whose PRs have all merged is offered the outcome', () => {
 })
 
 test('a work with a PR still to merge is not asked its outcome', () => {
-  const out = nextFor({ work: work({ repos: attached('a', 'b'), designedAt: AT }), repos: [landed(), repo('b', { pr: { number: 2, state: 'OPEN' } })] })
+  const out = nextFor({ work: work({ repos: attached('a', 'b'), designedAt: AT }), repos: [landed(), repo('b', { pr: { number: 2, state: 'open' } })] })
   assert.ok(!commands(out).includes(OUTCOME))
 })
 
@@ -824,7 +824,7 @@ test('a landed work whose repo has a docs target is offered the docs edit', () =
 })
 
 test('a work with a PR still to merge is not offered the docs edit', () => {
-  const out = nextFor({ work: work({ repos: attached('a', 'b'), designedAt: AT }), repos: [landed(), repo('b', { pr: { number: 2, state: 'OPEN' } })], docs: docsAt('docs/') })
+  const out = nextFor({ work: work({ repos: attached('a', 'b'), designedAt: AT }), repos: [landed(), repo('b', { pr: { number: 2, state: 'open' } })], docs: docsAt('docs/') })
   assert.ok(!commands(out).includes(DOCUMENTED))
 })
 
@@ -841,7 +841,7 @@ test('a work none of whose repos has a docs target is not offered the docs edit'
 test('the docs offer names an attached repo with no docs target, with where to say it', () => {
   const out = nextFor({
     work: work({ repos: attached('a', 'b'), designedAt: AT }),
-    repos: [landed(), repo('b', { merged: true, pr: { number: 2, state: 'MERGED' } })],
+    repos: [landed(), repo('b', { merged: true, pr: { number: 2, state: 'merged' } })],
     docs: [{ repo: 'a', targets: ['docs/'] }, { repo: 'b', targets: [] }],
   })
   assert.match(out.find(o => o.command === DOCUMENTED).says, /b has no docs target — `docs:` in its catalogue entry \(`rig catalog b` names the file\)/)
@@ -850,7 +850,7 @@ test('the docs offer names an attached repo with no docs target, with where to s
 test('a repo with no catalogue entry at all is pointed at where its entry would go', () => {
   const out = nextFor({
     work: work({ repos: attached('a', 'b'), designedAt: AT }),
-    repos: [landed(), repo('b', { merged: true, pr: { number: 2, state: 'MERGED' } })],
+    repos: [landed(), repo('b', { merged: true, pr: { number: 2, state: 'merged' } })],
     docs: [{ repo: 'a', targets: ['docs/'] }, { repo: 'b', targets: [], missing: 'catalog/acme/b.md' }],
   })
   const says = out.find(o => o.command === DOCUMENTED).says
@@ -866,7 +866,7 @@ test('the docs edit is offered, never demanded', () => {
 test('a worktree not on this machine is offered the restore, before anything else', () => {
   const out = nextFor({
     work: work({ repos: attached('a', 'b') }),
-    repos: [repo('a', { missing: true, pr: { number: 14, state: 'OPEN' } }), repo('b', { missing: true })],
+    repos: [repo('a', { missing: true, pr: { number: 14, state: 'open' } }), repo('b', { missing: true })],
     directionTodo: true,
   })
   assert.equal(out[0].command, 'rig restore w')
@@ -875,7 +875,7 @@ test('a worktree not on this machine is offered the restore, before anything els
 test('a missing worktree whose PR closed is not offered the restore it cannot have', () => {
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT }),
-    repos: [repo('a', { missing: true, pr: { number: 3, state: 'CLOSED' } })],
+    repos: [repo('a', { missing: true, pr: { number: 3, state: 'closed' } })],
   })
   assert.ok(!commands(out).includes('rig restore w'))
 })
@@ -890,7 +890,7 @@ test('a stack whose other stages were withdrawn says so, rather than calling eve
 })
 
 test('an open PR that no longer matches the record is offered a refresh', () => {
-  const out = nextFor({ work: work({ repos: attached('a'), designedAt: AT }), repos: [repo('a', { pr: { state: 'OPEN' }, pushed: true })], prStale: ['a'] })
+  const out = nextFor({ work: work({ repos: attached('a'), designedAt: AT }), repos: [repo('a', { pr: { state: 'open' }, pushed: true })], prStale: ['a'] })
   assert.match(says(out), /a: the open PR no longer says what the record does/)
   assert.ok(commands(out).includes('rig pr --refresh'))
 })
@@ -908,7 +908,7 @@ test('open stage PRs that are not a GitHub stack are offered rig stage --link', 
 // the adversarial choice and its review are recorded, because nothing on GitHub can say either.
 const reviewing = (over = {}) => ({
   work: work({ repos: attached('a'), designedAt: AT, ...over }),
-  repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true })],
+  repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true })],
 })
 
 const bigPr = over => ({ repo: 'a', size: { lines: 1240, files: 31 }, threshold: { lines: 500, files: 20 }, due: true, page: null, prHead: 'b'.repeat(40), ...over })
@@ -987,8 +987,8 @@ test('the hand-over waits for unresolved threads, a pending adversarial review, 
   for (const [why, input] of [
     ['threads', { ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 1 }] }],
     ['adversarial', { ...reviewing({ adversarial: true }), reviews: [{ repo: 'a', unresolved: 0 }] }],
-    ['unpushed', { ...reviewing({ adversarial: false }), repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true, unpushed: 1 })], reviews: [{ repo: 'a', unresolved: 0 }] }],
-    ['dirty', { ...reviewing({ adversarial: false }), repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true, dirty: 1 })], reviews: [{ repo: 'a', unresolved: 0 }] }],
+    ['unpushed', { ...reviewing({ adversarial: false }), repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true, unpushed: 1 })], reviews: [{ repo: 'a', unresolved: 0 }] }],
+    ['dirty', { ...reviewing({ adversarial: false }), repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true, dirty: 1 })], reviews: [{ repo: 'a', unresolved: 0 }] }],
   ]) assert.doesNotMatch(says(nextFor(input)), /ready for a human reviewer/, why)
 })
 
@@ -1002,7 +1002,7 @@ test('nothing about the review is offered before a PR is open, or once every PR 
   assert.doesNotMatch(says(building), /adversarial review|human reviewer/)
   const landing = nextFor({
     work: work({ repos: attached('a'), designedAt: AT, adversarial: true }),
-    repos: [repo('a', { merged: true, pr: { number: 4, state: 'MERGED' } })],
+    repos: [repo('a', { merged: true, pr: { number: 4, state: 'merged' } })],
   })
   assert.doesNotMatch(says(landing), /adversarial review|human reviewer/)
 })
@@ -1024,7 +1024,7 @@ test('the review offers come in the order the flow runs: threads, adversarial, h
 test('a PR closed without merging is neither reviewed nor handed over', () => {
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT, adversarial: true }),
-    repos: [repo('a', { pr: { number: 4, state: 'CLOSED' }, pushed: true })],
+    repos: [repo('a', { pr: { number: 4, state: 'closed' }, pushed: true })],
   })
   assert.doesNotMatch(says(out), /adversarial review|human reviewer/)
 })
@@ -1032,7 +1032,7 @@ test('a PR closed without merging is neither reviewed nor handed over', () => {
 test('one repo merged beside one never opened has no PR to hand over', () => {
   const out = nextFor({
     work: work({ repos: attached('a', 'b'), designedAt: AT, adversarial: false }),
-    repos: [repo('a', { merged: true, pr: { number: 4, state: 'MERGED' } }), repo('b')],
+    repos: [repo('a', { merged: true, pr: { number: 4, state: 'merged' } }), repo('b')],
   })
   assert.doesNotMatch(says(out), /human reviewer/)
 })
@@ -1062,7 +1062,7 @@ test('the hand-over waits while a worktree is missing or git could not count wha
   for (const [why, over] of [['missing', { missing: true, unpushed: null }], ['uncounted', { unpushed: null }]]) {
     const out = nextFor({
       ...reviewing({ adversarial: false }),
-      repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true, ...over })],
+      repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true, ...over })],
       reviews: [{ repo: 'a', unresolved: 0 }],
     })
     assert.doesNotMatch(says(out), /human reviewer/, why)
@@ -1070,16 +1070,16 @@ test('the hand-over waits while a worktree is missing or git could not count wha
 })
 
 test('the hand-over waits for the PR\'s checks to go green', () => {
-  for (const checks of ['PENDING', 'EXPECTED', 'FAILURE', 'ERROR']) {
+  for (const checks of ['pending', 'failing']) {
     const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks }] })
     assert.doesNotMatch(says(out), /human reviewer/, checks)
   }
-  const green = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'SUCCESS' }] })
+  const green = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'passing' }] })
   assert.match(says(green), /human reviewer/)
 })
 
 test('failing checks on an open PR are named, with no command', () => {
-  for (const checks of ['FAILURE', 'ERROR']) {
+  for (const checks of ['failing']) {
     const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks }] })
     const failing = out.find(o => /checks are failing/.test(o.says))
     assert.match(failing.says, /^a: the PR's checks are failing/, checks)
@@ -1089,8 +1089,8 @@ test('failing checks on an open PR are named, with no command', () => {
 
 test('a failing check on a PR whose base moved is still the PR\'s to fix, with the moved base named as a possible cause', () => {
   const input = reviewing({ adversarial: false })
-  input.repos = [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true, on: 'feat/x' })]
-  const out = nextFor({ ...input, reviews: [{ repo: 'a', unresolved: 0, checks: 'FAILURE', base: 'main', behind: 3 }] })
+  input.repos = [repo('a', { pr: { number: 4, state: 'open' }, pushed: true, on: 'feat/x' })]
+  const out = nextFor({ ...input, reviews: [{ repo: 'a', unresolved: 0, checks: 'failing', base: 'main', behind: 3 }] })
   const failing = out.find(o => /checks are failing/.test(o.says))
   assert.match(failing.says, /^a: the PR's checks are failing — fix them before it is handed over; main has 3 commits the branch does not, so a failure in code the diff never touched may be a stale base: merge it in first, then push$/)
   assert.deepEqual(failing.command, ['git merge origin/main', 'git push origin feat/x'])
@@ -1098,26 +1098,26 @@ test('a failing check on a PR whose base moved is still the PR\'s to fix, with t
 
 test('the merge is offered as a command only on the work branch, so it never lands on a stage', () => {
   const input = reviewing({ adversarial: false })
-  input.repos = [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true, on: 'feat/x-stage' })]
-  const out = nextFor({ ...input, reviews: [{ repo: 'a', unresolved: 0, checks: 'FAILURE', base: 'main', behind: 1 }] })
+  input.repos = [repo('a', { pr: { number: 4, state: 'open' }, pushed: true, on: 'feat/x-stage' })]
+  const out = nextFor({ ...input, reviews: [{ repo: 'a', unresolved: 0, checks: 'failing', base: 'main', behind: 1 }] })
   const failing = out.find(o => /checks are failing/.test(o.says))
   assert.match(failing.says, /merge it into feat\/x first, then push$/)
   assert.equal(failing.command, null)
 })
 
 test('a count of the base that could not be made names no stale base', () => {
-  const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'FAILURE', base: 'main', behind: null }] })
+  const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'failing', base: 'main', behind: null }] })
   assert.doesNotMatch(says(out), /stale base/)
 })
 
 test('a failing check on a PR whose base has not moved is still the PR\'s to fix', () => {
-  const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'FAILURE', base: 'main', behind: 0 }] })
+  const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: 'failing', base: 'main', behind: 0 }] })
   assert.match(says(out), /a: the PR's checks are failing — fix them before it is handed over/)
   assert.doesNotMatch(says(out), /stale base/)
 })
 
 test('checks that have not reported are named, so the wait is never silent', () => {
-  for (const checks of ['PENDING', 'EXPECTED']) {
+  for (const checks of ['pending']) {
     const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks }] })
     assert.match(says(out), new RegExp(`a \\(${checks}\\): the PR's checks have not all reported`), checks)
   }
@@ -1126,9 +1126,9 @@ test('checks that have not reported are named, so the wait is never silent', () 
 test('the hand-over waits for a worktree with commits on a stage that landed', () => {
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT, adversarial: false }),
-    repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true, on: 'feat/one', unpushed: 3 })],
+    repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true, on: 'feat/one', unpushed: 3 })],
     stack: [stage('feat/one', { landed: true, started: true, repos: ['a'] })],
-    reviews: [{ repo: 'a', unresolved: 0, checks: 'SUCCESS' }],
+    reviews: [{ repo: 'a', unresolved: 0, checks: 'passing' }],
   })
   assert.match(says(out), /move it to the work branch/)
   assert.doesNotMatch(says(out), /human reviewer/)
@@ -1137,7 +1137,7 @@ test('the hand-over waits for a worktree with commits on a stage that landed', (
 test('the hand-over waits for a repo pushed with no PR, and for a stage still to come', () => {
   const awaiting = nextFor({
     work: work({ repos: attached('a', 'b'), designedAt: AT, adversarial: false }),
-    repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true }), repo('b', { pushed: true })],
+    repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true }), repo('b', { pushed: true })],
     reviews: [{ repo: 'a', unresolved: 0 }],
   })
   assert.doesNotMatch(says(awaiting), /human reviewer/, 'a pushed with no PR')
@@ -1152,7 +1152,7 @@ test('the hand-over waits for a repo pushed with no PR, and for a stage still to
 test('a sibling PR closed without merging holds the hand-over, and is never asked about', () => {
   const input = {
     work: work({ repos: attached('a', 'b'), designedAt: AT, adversarial: true }),
-    repos: [repo('a', { pr: { number: 4, state: 'OPEN' }, pushed: true }), repo('b', { pr: { number: 5, state: 'CLOSED' }, pushed: true })],
+    repos: [repo('a', { pr: { number: 4, state: 'open' }, pushed: true }), repo('b', { pr: { number: 5, state: 'closed' }, pushed: true })],
     reviews: [{ repo: 'a', unresolved: 0 }],
   }
   assert.match(says(nextFor(input)), /the design chose an adversarial review/, 'the open PR alone decides the review')
