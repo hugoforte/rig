@@ -19,11 +19,12 @@ function ticket (status, workflow) {
   }
 }
 
-const HOP_WORKFLOW = { Draft: ['To Do', 'Blocked'], 'To Do': ['In Progress'], 'In Progress': ['In Review'], 'In Review': ['Done'], Blocked: ['To Do'] }
+// An invented workflow with a hop before To Do and a side state.
+const HOP_WORKFLOW = { Backlog: ['To Do', 'Parked'], 'To Do': ['In Progress'], 'In Progress': ['In Review'], 'In Review': ['Done'], Parked: ['To Do'] }
 
 test('walkTransitions: hops along the path from the status the ticket is in', () => {
-  const t = ticket('Draft', HOP_WORKFLOW)
-  assert.deepEqual(walkTransitions('PROJ-1', ['To Do', 'In Progress'], t.io), { from: 'Draft', to: 'In Progress', hops: ['To Do', 'In Progress'] })
+  const t = ticket('Backlog', HOP_WORKFLOW)
+  assert.deepEqual(walkTransitions('PROJ-1', ['To Do', 'In Progress'], t.io), { from: 'Backlog', to: 'In Progress', hops: ['To Do', 'In Progress'] })
   assert.deepEqual(t.moves, ['id-To Do', 'id-In Progress'])
 })
 
@@ -39,12 +40,12 @@ test('walkTransitions: from a status on the path, the walk starts after it', () 
 })
 
 test('walkTransitions: from a status off the path, the first state on it the tracker offers is taken, skipping those passed', () => {
-  const t = ticket('Blocked', HOP_WORKFLOW)
-  assert.deepEqual(walkTransitions('PROJ-1', ['Draft', 'To Do', 'In Progress'], t.io), { from: 'Blocked', to: 'In Progress', hops: ['To Do', 'In Progress'] })
+  const t = ticket('Parked', HOP_WORKFLOW)
+  assert.deepEqual(walkTransitions('PROJ-1', ['Backlog', 'To Do', 'In Progress'], t.io), { from: 'Parked', to: 'In Progress', hops: ['To Do', 'In Progress'] })
 })
 
 test('walkTransitions: a hop the tracker does not offer names where the ticket is and where it could go', () => {
-  const t = ticket('Draft', HOP_WORKFLOW)
+  const t = ticket('Backlog', HOP_WORKFLOW)
   assert.throws(() => walkTransitions('PROJ-1', ['To Do', 'Done'], t.io), e => {
     assert.ok(e instanceof TrackerError)
     assert.equal(e.message, 'PROJ-1 is in "To Do", and no transition from there leads to "Done" (it can go to "In Progress"); it moved to "To Do" first')

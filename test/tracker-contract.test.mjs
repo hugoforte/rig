@@ -125,7 +125,7 @@ trackerContract('jira over twgViaCli with canned twg answers', () => {
       const found = issues[sub]
       if (!found) return answer({ code: 1, err: 'HTTP 404: Issue does not exist or you do not have permission to see it.' })
       if (arg(args, '--fields') === 'status') {
-        return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '70001', key: sub, status: { name: found.status, id: '10999', statusCategory: { key: 'new', name: 'To Do' } } }] }))
+        return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '10001', key: sub, status: { name: found.status, id: '3', statusCategory: { key: 'new', name: 'To Do' } } }] }))
       }
       return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ key: sub, summary: found.title, description: adf(found.body) }] }))
     }
