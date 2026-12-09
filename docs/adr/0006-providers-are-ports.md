@@ -94,8 +94,9 @@ way in, and picks one per call from the org's config. DESIGN.md decision 241 rec
 
 ## Consequences
 
-- A new tracker is one module in `bin/providers/`, its adapter, and a run of the contract suite,
-  rather than edits across `bin/rig.mjs`.
+- A new tracker is one module in `bin/providers/`, its adapter, its entry in `MODULES` in
+  `bin/providers/index.mjs`, which is what makes its kind one rig.json can name, and a run of
+  the contract suite, rather than edits across `bin/rig.mjs`.
 - `closes` is gone. A tracker that closes tickets but has no `owner/repo` keys now works in the
   write-backs, since the link decision asks `linkScope`, not the key's shape.
 - Behavior is unchanged with two exceptions, both refusals that now come before the record is
@@ -174,9 +175,13 @@ host built yet:
 - Answering states in rig's words (DESIGN.md decision 244) did change output, where a line
   printed GitHub's word as it was: `rig status` and `rig restore` say `open`, `merged` or
   `closed`, `rig next` names checks not reported as `pending`, and the `--json` payloads carry
-  `pr.state` and `checks` in rig's words. `rig dash --from` reads a capture in either.
+  `pr.state` and `checks` in rig's words. That holds with no `host` key too: `rig list --json
+  --quick` gives a recorded PR's `pr.state` as `merged` where it gave `MERGED`, so a script that
+  filters on GitHub's word stops matching. `rig dash --from` reads a capture in either.
 - `bin/release-gather.mjs` keeps its own `gh` adapter. It runs in rig's release workflow, for
   rig's own repository on GitHub, outside any data root, and `pullsForCommit` is the one call it
   makes; it is not a call the core makes, so it is not on the port.
-- A second host is one module in `bin/hosts/`, its adapter, and a run of the contract suite.
+- A second host is one module in `bin/hosts/`, its adapter, its entry in `MODULES` in
+  `bin/hosts/index.mjs`, which is what makes its kind one `host.<org>` can name, and a run of the
+  contract suite.
   The states it answers are already rig's words, so its module maps its own and nothing else moves.
