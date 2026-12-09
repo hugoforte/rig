@@ -110,7 +110,10 @@ export function jiraViaRest ({ request, site, credentials, sites = () => [] }) {
     if (distrust) fail(distrust)
     const creds = credentials()
     if (!creds) fail(NO_CREDENTIALS)
-    const scrub = s => String(s).split(creds.token).join('<the API token>')
+    // The token, and the Basic header value it travels in (base64 of email:token, as bin/http.mjs
+    // encodes it), which a server or proxy echoing the request would say instead.
+    const basic = Buffer.from(`${creds.email}:${creds.token}`).toString('base64')
+    const scrub = s => String(s).split(basic).join('<the API token>').split(creds.token).join('<the API token>')
     const r = request({ method, url: `https://${site}${path}`, body }, { user: creds.email, secret: creds.token })
     if (r.error) {
       if (onLost) onLost()

@@ -170,6 +170,21 @@ test('jiraViaRest: components, and the active sprint of a board or none', () => 
   assert.equal(jira.activeSprintId(7), null)
 })
 
+test('jiraViaRest: an error never carries the Basic header value either, base64 of email:token', () => {
+  const basic = Buffer.from(`dev@acme.example:${TOKEN}`).toString('base64')
+  for (const request of [
+    () => ({ status: 400, text: JSON.stringify({ errorMessages: [`bad header Authorization: Basic ${basic}`] }) }),
+    () => ({ status: 302, redirect: `https://elsewhere.example.invalid/?auth=${basic}` }),
+    () => ({ error: `socket hang up sending Basic ${basic}` }),
+  ]) {
+    assert.throws(() => rest({}, { request }).jira.getIssue('PROJ-1'), e => {
+      assert.ok(!e.message.includes(basic), e.message)
+      assert.match(e.message, /<the API token>/)
+      return true
+    })
+  }
+})
+
 test('jiraViaRest: an error says the HTTP status and what Jira said, never the token', () => {
   const { jira } = rest()
   assert.throws(() => jira.getIssue('PROJ-404'), e => {
