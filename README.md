@@ -159,7 +159,7 @@ Everything from here down is detail. Nothing above needs it.
   GitHub-only setups need neither.
 - A Linear personal API key, only for an org whose tickets live in Linear: `LINEAR_API_KEY` in the environment, or `"linear": { "keyFile": "<path>" }` in `rig.local.json`, naming a dotenv file with a `LINEAR_API_KEY=` line. rig talks to Linear's GraphQL API itself, so nothing is installed for it.
 
-No need to verify them by hand: `rig doctor` checks all of these once rig is installed. It says each org's tracker, what rig can do there and whether its tool or key is here, one line each (`acme: tracker Jira PROJ via twg, can: fetch, create, comment, transition`, then `✓ acme: twg 1.3.3`, or the fix, and `acme: transitions started -> In Progress, landed -> Done` where the org maps them). Windows is the first-class platform; Linux and macOS run the same code and the same tests.
+No need to verify them by hand: `rig doctor` checks all of these once rig is installed. It says each org's tracker, what rig can do there and whether its tool or key is here, one line each (`acme: tracker Jira PROJ via twg, can: fetch, create, comment, transition, fields, parent`, then `✓ acme: twg 1.3.3`, or the fix, and `acme: transitions started -> In Progress, landed -> Done` where the org maps them). Windows is the first-class platform; Linux and macOS run the same code and the same tests.
 
 ### Install, in full
 

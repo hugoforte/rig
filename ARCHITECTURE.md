@@ -17,10 +17,10 @@ rig is a zero-dependency Node CLI. One file, `bin/rig.mjs`, holds the dispatcher
 | Root | What it holds | Committed? |
 |---|---|---|
 | Installation (`toolRoot`) | `bin/`, `readers/`, `prompts/`, `templates/`, `skills/`, and the gitignored machine file `rig.local.json` | yes, public |
-| Data root | `rig.json` (orgs, tracker per org, format stamp), `catalog/<org>/<repo>.md`, `orgs/<org>.md`, `work/<id>/` (`work.json`, `context.md`, `notes.tsv`, `struggles.tsv`, `handoff.md`, `qa.md`, rollout plan) | yes, private |
+| Data root | `rig.json` (orgs, tracker and host per org, format stamp), `catalog/<org>/<repo>.md`, `orgs/<org>.md`, `work/<id>/` (`work.json`, `context.md`, `notes.tsv`, `struggles.tsv`, `handoff.md`, `qa.md`, rollout plan) | yes, private |
 | Work root | `<id>/` with one worktree per repo, a generated `AGENTS.md`, `.rig/id`; `.mirrors/<org>/<repo>.git`; `.rig/` caches | no, rebuildable |
 
-`bin/roots.mjs` owns both config files. `load()` merges the machine half (`rig.local.json`: paths, identities, secrets sources, `linear.keyFile`, `jira.keyFile` and `jira.sites`, session sources, the data root registry) with the org half (`rig.json`: `orgs`, `tracker`, `freshness`, `personal`, `writtenBy`). Keys are split by `MACHINE_KEYS`, `ORG_KEYS` and `MACHINE_ONLY`, so a secret source never lands in a committed file.
+`bin/roots.mjs` owns both config files. `load()` merges the machine half (`rig.local.json`: paths, identities, secrets sources, `linear.keyFile`, `jira.keyFile` and `jira.sites`, session sources, the data root registry) with the org half (`rig.json`: `orgs`, `tracker`, `host`, `freshness`, `personal`, `writtenBy`). Keys are split by `MACHINE_KEYS`, `ORG_KEYS` and `MACHINE_ONLY`, so a secret source never lands in a committed file.
 
 A machine can know several data roots (`dataRoots` in `rig.local.json`). `chooseRoot()` picks one per command, first hit wins: `--data`, `RIG_DATA_ROOT`, the work in hand (`--work` or the folder's `.rig/id`), the repos named with `--repos` (by catalogue), the folder being inside a data root, the repo at the folder, the current root, the only root. All roots share one work root, so a work id is unique across them.
 

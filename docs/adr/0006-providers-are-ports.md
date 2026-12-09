@@ -3,8 +3,9 @@
 ## Status
 
 Accepted, 2026-12-09. Amends ADR 0001's "Not configurable" paragraph: the Jira client stays
-`twg`, but Jira is now one provider behind a port that every tracker implements, and an org will
-be able to choose the Jira adapter in a later stage. Follows the architecture review in
+`twg`, but Jira is now one provider behind a port that every tracker implements. An org chooses
+the Jira adapter, twg or Jira Cloud's REST API, as `via` in its tracker entry (DESIGN.md decision
+241). Follows the architecture review in
 [docs/architecture/review.md](../architecture/review.md), suggestions 1 and 3.
 
 Amended 2026-12-09 by [ADR 0007](0007-opt-in-ticket-transitions.md): `can.transition` is true for
@@ -106,8 +107,9 @@ way in, and picks one per call from the org's config. DESIGN.md decision 241 rec
   only the tracker can answer (an unknown field name or component, a board with no active
   sprint) is still found at the create, after the record exists.
 - `rig doctor`'s output lines are still written in `bin/doctor.mjs`; only the facts behind them
-  come from the providers. Moving those lines, validating `tracker.<org>` when rig.json loads,
-  the capability line per org, and opt-in transitions are later stages of the review's
+  come from the providers. The capability line per org (DESIGN.md decision 240), the choice of
+  Jira adapter (decision 241) and opt-in transitions (ADR 0007) have since landed. Moving those
+  lines and validating `tracker.<org>` when rig.json loads are still later stages of the review's
   migration path.
 
 ## The host is a port too
@@ -163,11 +165,16 @@ host built yet:
 
 **Consequences.**
 
-- For a rig.json with no `host` key, behavior and output are unchanged but for one ordering:
+- For a rig.json with no `host` key, the split itself left behavior and output unchanged but for
+  one ordering:
   `rig page <url>` of a PR outside any work finds the data root holding the PR's org before it
   asks GitHub about the PR, so a URL whose org no root holds is refused with that sentence even
   where GitHub would also have had no such PR. Every message that says "GitHub" still does:
   those are prose about the only host there is, not routing.
+- Answering states in rig's words (DESIGN.md decision 244) did change output, where a line
+  printed GitHub's word as it was: `rig status` and `rig restore` say `open`, `merged` or
+  `closed`, `rig next` names checks not reported as `pending`, and the `--json` payloads carry
+  `pr.state` and `checks` in rig's words. `rig dash --from` reads a capture in either.
 - `bin/release-gather.mjs` keeps its own `gh` adapter. It runs in rig's release workflow, for
   rig's own repository on GitHub, outside any data root, and `pullsForCommit` is the one call it
   makes; it is not a call the core makes, so it is not on the port.
