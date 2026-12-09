@@ -32,7 +32,9 @@ export function dotenvValue (text, name) {
 // The child that makes one request. It reads `{ method, url, body }` from stdin, and from its
 // environment RIG_HTTP_SCHEME and either RIG_HTTP_AUTH (`header`: the whole header value) or
 // RIG_HTTP_USER and RIG_HTTP_SECRET (`basic`: Basic auth, encoded here). It answers `{ status, text }` or `{ error }` as one
-// line of JSON.
+// line of JSON. It follows no redirect: a 3xx is answered as `{ status, redirect }`, the Location
+// it named, so the credentials never go anywhere but the URL rig chose, and a POST is never
+// replayed as a GET.
 const CHILD = `
 const chunks = []
 for await (const c of process.stdin) chunks.push(c)
@@ -48,8 +50,11 @@ try {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: auth },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(30000),
+    redirect: 'manual',
   })
-  answer = { status: r.status, text: await r.text() }
+  answer = r.status >= 300 && r.status < 400
+    ? { status: r.status, redirect: r.headers.get('location') || '(no Location)' }
+    : { status: r.status, text: await r.text() }
 } catch (e) { answer = { error: String(e?.cause?.message || e?.message || e) } }
 process.stdout.write(JSON.stringify(answer))
 `

@@ -67,6 +67,8 @@ export function linearViaApi ({ post, apiKey }) {
       if (onLost) onLost()
       fail(`could not reach Linear (${String(r.error).split(key).join('<the API key>')})`)
     }
+    // Not followed (bin/http.mjs), and nothing was done.
+    if (r.redirect !== undefined) fail(`Linear's API redirected to ${r.redirect}: rig follows no redirect`)
     let body = null
     try { body = JSON.parse(r.text) } catch {}
     const refused = r.status === 401 || r.status === 403 ||

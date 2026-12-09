@@ -44,6 +44,8 @@ const NO_CREDENTIALS = 'no Jira API token: set JIRA_EMAIL and JIRA_API_TOKEN, or
 export function jiraCredentials ({ env = {}, keyFile, readFile } = {}) {
   let email = (env.JIRA_EMAIL || '').trim()
   let token = (env.JIRA_API_TOKEN || '').trim()
+  // Where the token came from, for a refusal to say where a new one goes.
+  const from = token ? 'JIRA_API_TOKEN in the environment' : `${keyFile}, which jira.keyFile names`
   if ((!email || !token) && keyFile) {
     let text
     try { text = readFile(keyFile) } catch (e) {
@@ -53,7 +55,7 @@ export function jiraCredentials ({ env = {}, keyFile, readFile } = {}) {
     email ||= dotenvValue(text, 'JIRA_EMAIL') || ''
     token ||= dotenvValue(text, 'JIRA_API_TOKEN') || ''
   }
-  return email && token ? { email, token } : null
+  return email && token ? { email, token, from } : null
 }
 
 // What Jira said was wrong: `errorMessages` and the per-field `errors`.
@@ -90,9 +92,11 @@ export function jiraViaRest ({ request, site, credentials }) {
       if (onLost) onLost()
       fail(`could not reach Jira at ${site} (${scrub(r.error)})`)
     }
+    // Not followed (bin/http.mjs), and nothing was done: a site that redirects is the wrong site.
+    if (r.redirect !== undefined) fail(scrub(`Jira at ${site} redirected ${method} ${path.split('?')[0]} to ${r.redirect}: rig follows no redirect, so check site in rig.json`))
     let answer = null
     try { answer = r.text ? JSON.parse(r.text) : null } catch {}
-    if (r.status === 401) fail(`Jira at ${site} refused the email and API token (HTTP 401); make a new token and store it where jira.keyFile points`)
+    if (r.status === 401) fail(`Jira at ${site} refused the email and API token (HTTP 401): make a new token and put it in ${creds.from || 'JIRA_API_TOKEN or the file jira.keyFile names'}`)
     if (r.status >= 500 && onLost) onLost()
     if (r.status >= 400) fail(scrub(`Jira at ${site} answered HTTP ${r.status} to ${method} ${path.split('?')[0]}: ${jiraSays(answer, r.text)}`))
     return answer

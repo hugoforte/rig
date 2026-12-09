@@ -149,6 +149,23 @@ test('jiraViaRest: an error says the HTTP status and what Jira said, never the t
   assert.throws(() => rest({}, { request: unreachable }).jira.getIssue('PROJ-1'), e => !e.message.includes(TOKEN) && /could not reach Jira at acme\.atlassian\.net/.test(e.message))
 })
 
+test('jiraViaRest: a 401 names where the token it sent came from', () => {
+  const refused = () => ({ status: 401, text: '' })
+  const from = where => jiraViaRest({ request: refused, site: 'acme.atlassian.net', credentials: () => ({ ...creds(), from: where }) })
+  assert.throws(() => from('JIRA_API_TOKEN in the environment').getIssue('PROJ-1'),
+    /refused the email and API token \(HTTP 401\): make a new token and put it in JIRA_API_TOKEN in the environment/)
+  assert.throws(() => from('/home/dev/.secrets.env, which jira.keyFile names').getIssue('PROJ-1'),
+    /make a new token and put it in \/home\/dev\/\.secrets\.env, which jira\.keyFile names/)
+})
+
+test('jiraViaRest: a redirect is refused, naming where it pointed, and a create it answers made nothing', () => {
+  const moved = () => ({ status: 302, redirect: 'https://elsewhere.example/login' })
+  const jira = rest({}, { request: moved }).jira
+  assert.throws(() => jira.getIssue('PROJ-1'),
+    /^Error: Jira at acme\.atlassian\.net redirected GET \/rest\/api\/3\/issue\/PROJ-1 to https:\/\/elsewhere\.example\/login: rig follows no redirect, so check site in rig\.json$/)
+  assert.throws(() => jira.createIssue({ project: 'PROJ', type: 'Story', summary: 's', description: 'd' }), e => !/may have been created/.test(e.message))
+})
+
 test('jiraViaRest: a create whose answer is lost or unreadable says the ticket may exist', () => {
   const input = { project: 'PROJ', type: 'Story', summary: 'Resumable', description: 'b' }
   for (const answer of [{ error: 'socket hang up' }, { status: 502, text: '<html>' }, { status: 201, text: 'not json' }]) {
@@ -165,9 +182,10 @@ test('jiraViaRest: no credentials is said as where they go, before any request',
 
 test('jiraCredentials: the environment wins, the key file fills what it lacks, a placeholder is none', () => {
   const file = text => ({ keyFile: 'f', readFile: () => text })
-  assert.deepEqual(jiraCredentials({ env: { JIRA_EMAIL: 'e@x', JIRA_API_TOKEN: 't' }, keyFile: 'f', readFile: () => assert.fail('not read') }), { email: 'e@x', token: 't' })
-  assert.deepEqual(jiraCredentials({ env: {}, ...file('JIRA_EMAIL=e@x\nexport JIRA_API_TOKEN="t f"\n') }), { email: 'e@x', token: 't f' })
-  assert.deepEqual(jiraCredentials({ env: { JIRA_EMAIL: 'env@x' }, ...file('JIRA_API_TOKEN=t\n') }), { email: 'env@x', token: 't' })
+  const fromFile = 'f, which jira.keyFile names'
+  assert.deepEqual(jiraCredentials({ env: { JIRA_EMAIL: 'e@x', JIRA_API_TOKEN: 't' }, keyFile: 'f', readFile: () => assert.fail('not read') }), { email: 'e@x', token: 't', from: 'JIRA_API_TOKEN in the environment' })
+  assert.deepEqual(jiraCredentials({ env: {}, ...file('JIRA_EMAIL=e@x\nexport JIRA_API_TOKEN="t f"\n') }), { email: 'e@x', token: 't f', from: fromFile })
+  assert.deepEqual(jiraCredentials({ env: { JIRA_EMAIL: 'env@x' }, ...file('JIRA_API_TOKEN=t\n') }), { email: 'env@x', token: 't', from: fromFile })
   assert.equal(jiraCredentials({ env: {}, ...file('JIRA_EMAIL=e@x\nJIRA_API_TOKEN=CHANGE_ME\n') }), null)
   assert.equal(jiraCredentials({ env: {} }), null)
   const missing = () => { throw Object.assign(new Error('nope'), { code: 'ENOENT' }) }
@@ -186,6 +204,38 @@ test('requestViaNode: the email and token go in the child\'s environment, never 
   assert.ok(!seen[0].args.join(' ').includes(TOKEN))
   assert.ok(!seen[0].opts.input.includes(TOKEN))
   assert.deepEqual(seen[0].opts.env, { RIG_HTTP_SCHEME: 'basic', RIG_HTTP_USER: 'dev@acme.example', RIG_HTTP_SECRET: TOKEN })
+})
+
+// The real child against a real server that redirects: the child answers the redirect and never
+// follows it, so the credentials go nowhere but the URL rig named.
+test('requestViaNode: the child follows no redirect, and answers where it pointed', async () => {
+  const server = spawn(process.execPath, ['-e', `
+    let hits = 0
+    require('http').createServer((req, res) => {
+      req.resume()
+      if (req.url === '/hits') return res.end(String(hits))
+      hits++
+      if (req.url === '/moved') { res.statusCode = 302; res.setHeader('location', '/elsewhere'); return res.end() }
+      res.end('followed with ' + req.headers.authorization)
+    }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })
+  `])
+  const port = await new Promise((resolve, reject) => {
+    server.stdout.once('data', d => resolve(Number(String(d).trim())))
+    server.once('error', reject)
+  })
+  try {
+    const exec = (args, opts) => spawnSync(process.execPath, args, { encoding: 'utf8', ...opts, env: { ...process.env, ...opts.env } })
+    const request = requestViaNode(exec)
+    for (const method of ['GET', 'POST']) {
+      const r = request({ method, url: `http://127.0.0.1:${port}/moved`, ...(method === 'POST' ? { body: { a: 1 } } : {}) }, { user: 'dev@acme.example', secret: TOKEN })
+      assert.equal(r.status, 302, method)
+      assert.equal(r.redirect, '/elsewhere', method)
+    }
+    const hits = request({ method: 'GET', url: `http://127.0.0.1:${port}/hits` }, { header: 'x' })
+    assert.equal(hits.text, '2', 'the server saw the two requests and nothing followed them')
+  } finally {
+    server.kill()
+  }
 })
 
 // The real child against a real server in another process: what arrives is Basic auth built

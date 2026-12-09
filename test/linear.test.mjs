@@ -19,6 +19,7 @@ const canned = (reply, { apiKey = KEY } = {}) => {
     calls.push({ payload, key })
     const r = reply(payload)
     if (r.error) return { error: r.error }
+    if (r.redirect) return { status: r.status, redirect: r.redirect }
     return { status: r.status ?? 200, text: r.text ?? JSON.stringify(r.body ?? { data: r }) }
   }
   return { calls, linear: linearViaApi({ post, apiKey: () => apiKey }) }
@@ -197,6 +198,12 @@ test('linear adapter: a create that times out, or meets a server error, says the
     const { linear } = canned(p => /issueCreate/.test(p.query) ? answer : { teams: { nodes: [{ id: 't' }] } })
     assert.throws(() => linear.createIssue({ team: 'ABC', title: 'Slow one', description: 'd' }), /may have been created.*"Slow one"/s)
   }
+})
+
+test('linear adapter: a redirect is refused, naming where it pointed, and a create it answers made nothing', () => {
+  const { linear } = canned(() => ({ status: 301, redirect: 'https://elsewhere.example/graphql' }))
+  assert.throws(() => linear.getIssue('ABC-1'), /Linear's API redirected to https:\/\/elsewhere\.example\/graphql: rig follows no redirect/)
+  assert.throws(() => linear.createIssue({ team: 'ABC', title: 't', description: 'd' }), e => !/may have been created/.test(e.message))
 })
 
 test('linearApiKey: a key file that cannot be read is a Linear failure naming the file, not a crash', () => {
