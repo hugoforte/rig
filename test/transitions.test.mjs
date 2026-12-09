@@ -34,6 +34,17 @@ const HOP_WORKFLOW = {
 }
 const MAP = { transitions: { started: ['To Do', 'In Progress'], prOpened: 'In Review', landed: ['In Review', 'Done'] } }
 
+test('a partial map moves a ticket only from a starting state or a state a path names, so a landed-only map leaves In Review alone', () => {
+  const landedOnly = { transitions: { landed: 'Done' } }
+  const t = ticket('In Review', HOP_WORKFLOW)
+  assert.deepEqual(walkTransitions('PROJ-1', landedOnly, 'landed', t.io),
+    { from: 'In Review', to: 'In Review', hops: [], stays: 'PROJ-1 is in In Review, which no transitions path in rig.json names and which is not a starting state, not moved' })
+  assert.deepEqual(t.moves, [])
+  // Mapping the earlier state is what lets it move.
+  const mapped = ticket('In Review', HOP_WORKFLOW)
+  assert.deepEqual(walkTransitions('PROJ-1', { transitions: { prOpened: 'In Review', landed: 'Done' } }, 'landed', mapped.io).hops, ['Done'])
+})
+
 test('walkTransitions: from a starting status off every path, hops along the whole path', () => {
   const t = ticket('Backlog', HOP_WORKFLOW)
   assert.deepEqual(walkTransitions('PROJ-1', MAP, 'started', t.io), { from: 'Backlog', to: 'In Progress', hops: ['To Do', 'In Progress'] })

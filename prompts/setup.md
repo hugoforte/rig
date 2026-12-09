@@ -64,8 +64,11 @@ tracker entry: `started` (a work binds the ticket), `prOpened` (the work's PR op
 order a ticket passes them. A value is one state, or a list for a workflow that needs hops, each
 state named once:
 `"transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }`.
-Leave `landed` out where the tracker's own automation already moves a ticket on merge. `rig doctor`
-then shows the map under the org's tracker line.
+rig moves a ticket only from a starting state or from a state some path names, so a partial map
+leaves the rest alone: with only `landed: "Done"`, a ticket in In Review is never moved. Ask for
+the earlier states too, so every state a ticket waits in is on a path. Leave `landed` out where
+the tracker's own automation already moves a ticket on merge. `rig doctor` then shows the map
+under the org's tracker line.
 
 **D. Identity** — every path. The commit email for org repos, per machine. A personal org
 keeps the global default.
