@@ -4,8 +4,9 @@
 // authenticates to nothing but git), and `githubInMemory` holds canned repos,
 // PRs and issues for tests. rig picks the adapter; see `github()` in rig.mjs.
 //
-// The interface, and what each call may do:
-//   auth()                              'ok' | 'unauthenticated' | 'missing'; never throws
+// The interface, and what each call may do. A state it answers (a PR's `state`, `checks`,
+// `decision`, `mergeable`) is in GitHub's own words; bin/hosts/github.mjs maps them to rig's.
+//   auth()                             'ok' | 'unauthenticated' | 'missing'; never throws
 //   repo(org, name)                     { name, language, visibility } with GitHub's canonical name, or null;
 //                                       visibility is 'public', 'internal' or 'private', or null when not said
 //   prForBranch(org, name, branch)      { number, state, base, head, merge, url, openedAt, mergedAt, title, body, labels, additions, deletions, changedFiles } newest PR, or null

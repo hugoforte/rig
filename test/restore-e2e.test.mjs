@@ -106,7 +106,7 @@ scenario('a work is restored on a second machine from its record alone', {
     assert.equal(headOf(m, PUSHED), WORK_BRANCH)
     assert.equal(headOf(m, STAGED), SLICE, 'the stage carries the work; the unpushed work branch does not exist here')
     assert.ok(!fs.existsSync(worktree(m, CLOSED)), 'a branch the remote lost is never recreated')
-    assert.match(r.out, new RegExp(`${CLOSED}: ${WORK_BRANCH} is on neither the remote nor the mirror — not recreated; PR #3 CLOSED`))
+    assert.match(r.out, new RegExp(`${CLOSED}: ${WORK_BRANCH} is on neither the remote nor the mirror — not recreated; PR #3 closed`))
     assert.match(r.out, new RegExp(`stacked on ${WORK_BRANCH}, not in the record: ${EXTRA} \\(#2\\)`))
     assert.match(r.out, /restored 2 of 3/)
   }),

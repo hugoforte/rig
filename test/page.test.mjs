@@ -666,7 +666,7 @@ test('by URL, a PR not open is said, and a head the PR has moved past is said at
   Object.assign(state.repos['acme/refunds'].prs[0], { state: 'MERGED', head: NEWER })
   setGithub(state)
   assert.match(rig(['page', url]).out, /acme\/refunds#77 is merged/)
-  assert.equal(JSON.parse(rig(['page', url, '--json']).out)[0].pr.state, 'MERGED')
+  assert.equal(JSON.parse(rig(['page', url, '--json']).out)[0].pr.state, 'merged')
   const r = rig(['page', url, '--publish', pageFile({ pr: url, head: HEAD })])
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /is merged/)

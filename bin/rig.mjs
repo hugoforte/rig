@@ -2922,7 +2922,7 @@ function topBranch (cfg, work, entry) {
     if (branchRecord(entry, b)?.pr) return true
     let pr = null
     trackerFailure(() => { pr = hostFor(org, cfg).prForBranch(org, repo, b) })
-    return pr?.state === 'MERGED'
+    return pr?.state === 'merged'
   }
   const top = stageOrder(work, [chain]).filter(s => !withdrawalOf(s)).map(s => s.branch)
     .filter(b => carried.has(b)).reverse().find(b => !landed(b))
@@ -3630,7 +3630,7 @@ function prTiming (cfg, entry, pr) {
 
 // The stored shape (AGENTS.md rule 3's narrow exception, DESIGN.md decision 60): a merged
 // PR's terminal facts, and nothing else — never `state`, dirty, or ahead/behind, which keep
-// moving after the record is written. `close` and `backfill` both reach a MERGED pr this way,
+// moving after the record is written. `close` and `backfill` both reach a merged pr this way,
 // so there is exactly one place that decides what "terminal" means. An error here is the
 // caller's cue to store nothing (no negative caching): a rate limit is transient, and a record
 // saying "unknown forever" is worse than asking again next time.
@@ -3641,14 +3641,14 @@ function mergedPrRecord (cfg, entry, branch) {
   let pr = null
   const prError = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (prError) return { error: prError }
-  if (!pr || pr.state !== 'MERGED') return {}
+  if (!pr || pr.state !== 'merged') return {}
   const { record, error } = terminalPr(cfg, entry, pr)
   return error ? { error } : { pr: record, base: pr.base || null }
 }
 
 function terminalPr (cfg, entry, pr) {
   // The one place that decides what terminal means, rather than each caller deciding again.
-  if (!pr || pr.state !== 'MERGED') return { error: `${entry.repo}: PR is ${pr ? pr.state.toLowerCase() : 'absent'}, not merged` }
+  if (!pr || pr.state !== 'merged') return { error: `${entry.repo}: PR is ${pr ? pr.state : 'absent'}, not merged` }
   const timing = prTiming(cfg, entry, pr)
   if (timing.error) return { error: timing.error }
   // Without the first commit there is no start line, and a record is what stops rig asking
@@ -3736,7 +3736,7 @@ function repoEntryJson (cfg, entry, branch, live) {
   out.branches = (entry.branches || []).map(br => ({
     branch: br.branch,
     base: br.base,
-    ...(br.pr ? { pr: { ...br.pr, state: 'MERGED', recorded: true } } : {}),
+    ...(br.pr ? { pr: { ...br.pr, state: 'merged', recorded: true } } : {}),
     ...(br.verified ? { verified: { branch: br.verified.branch, head: br.verified.head, base: br.verified.base, patchId: br.verified.patchId, at: br.verified.at } } : {}),
     ...(br.page ? { page: { url: br.page.url, head: br.page.head, number: br.page.number, at: br.page.at } } : {}),
     ...(br.adoptedAt ? { adoptedAt: br.adoptedAt } : {}),
@@ -3745,7 +3745,7 @@ function repoEntryJson (cfg, entry, branch, live) {
   if (stored) {
     out.pr = {
       number: stored.number,
-      state: 'MERGED',
+      state: 'merged',
       url: stored.url,
       openedAt: stored.openedAt,
       firstReviewAt: stored.firstReviewAt ?? null,
@@ -3891,7 +3891,7 @@ cmds.list = ({ flags }) => {
       if (v.behind) bits.push(C.dim(`${v.behind} behind`))
       if (v.distanceUnknown) bits.push(C.dim('commits unknown'))
       if (v.prUnknown) bits.push(C.yellow('PR state unknown'))
-      else if (v.pr) bits.push(v.merged ? C.green(`PR #${v.pr.number} merged`) : `PR #${v.pr.number} ${v.pr.state.toLowerCase()}`)
+      else if (v.pr) bits.push(v.merged ? C.green(`PR #${v.pr.number} merged`) : `PR #${v.pr.number} ${v.pr.state}`)
       // Only when the PR landed somewhere other than the record: a listing of every work
       // cannot afford `base main` on every line, and `PR state unknown` above already
       // says when the base was not confirmed either.
@@ -4542,7 +4542,7 @@ cmds.next = ({ flags }) => {
     // compared names exactly those of them the PR's `Tickets:` line names.
     prStale: unknownStages(stack).length ? []
       : repos.filter((r, i) => {
-        if (r.pr?.state !== 'OPEN') return false
+        if (r.pr?.state !== 'open') return false
         const spec = repoSpec(work.repos[i])
         const link = mayLink(cfg, spec)
         if (link === null) return false
@@ -4575,11 +4575,12 @@ cmds.next = ({ flags }) => {
     // that walks a PR through its review. Only while it is in review: a stopped work keeps its
     // PRs open by design and has nothing to ask.
     reviews: phaseOf(work, repos) !== 'reviewing' ? [] : repos.flatMap((r, i) => {
-      if (r.pr?.state !== 'OPEN' || !r.pr.number) return []
+      if (r.pr?.state !== 'open' || !r.pr.number) return []
       const { org, repo: name } = work.repos[i]
       const review = hostFor(org, cfg).prReview(org, name, r.pr.number)
       const checks = review?.checks ?? null
-      if (!['FAILURE', 'ERROR'].includes(checks)) return [{ repo: r.repo, unresolved: review?.unresolved ?? null, checks }]
+      if (review?.unread?.checks) return [{ repo: r.repo, unresolved: review.unresolved ?? null, checks, unread: { checks: review.unread.checks } }]
+      if (checks !== 'failing') return [{ repo: r.repo, unresolved: review?.unresolved ?? null, checks }]
       // Whether the base moved past the branch: `rig pr`'s base check (#208), asked here for a
       // failing PR only, since that is the one offer that turns on it. Against the PR's live
       // base, which a retargeted PR has moved off the recorded one. Fetched first, quietly and
@@ -4616,10 +4617,10 @@ cmds.next = ({ flags }) => {
 function replacedStages (cfg, work, stack) {
   const found = []
   stack.forEach((st, i) => {
-    for (const pr of st.prs.filter(p => p.state === 'MERGED')) {
+    for (const pr of st.prs.filter(p => p.state === 'merged')) {
       const entry = work.repos.find(r => r.repo === pr.repo)
       const above = stack.slice(i + 1)
-        .filter(up => up.repos.includes(pr.repo) && !up.prs.some(p => p.repo === pr.repo && p.state === 'MERGED'))
+        .filter(up => up.repos.includes(pr.repo) && !up.prs.some(p => p.repo === pr.repo && p.state === 'merged'))
         .map(up => up.branch)
       if (!entry || !above.length) continue
       const r = trees(cfg).replaced({ org: entry.org, repo: entry.repo, work: work.branch, head: pr.head, merge: pr.merge, above })
@@ -4826,14 +4827,14 @@ cmds.pr = ({ flags }) => {
       const release = releaseAsked(cfg, entry, work.branch, labels)
       if (release) step(`${entry.repo}: this PR asks for ${release}`)
     }
-    if (state.pr && state.pr.state === 'OPEN') {
+    if (state.pr && state.pr.state === 'open') {
       step(`${entry.repo}: PR #${state.pr.number} is already open — ${state.pr.url}`)
       // Worth saying of a PR already open too: a label can still change it before it merges.
       sayRelease(state.pr.labels)
       sayPage(cfg, work, entry, state.pr)
       continue
     }
-    if (state.pr && state.pr.state === 'MERGED') { step(`${entry.repo}: PR #${state.pr.number} already merged`); continue }
+    if (state.pr && state.pr.state === 'merged') { step(`${entry.repo}: PR #${state.pr.number} already merged`); continue }
     if (!state.pushed) { warn(`${entry.repo}: ${work.branch} is not on the remote yet — push it first`); continue }
 
     // The base is the one this repo's work branch was cut from. A stage's PR is not rig's to
@@ -4948,7 +4949,7 @@ function sayPageBefore (cfg, work, entry, base) {
 
 // The open stage PRs in this stack, for these repos: rig reads each of them already.
 const openStagePrs = (work, stack, entries = work.repos) => stack.filter(st => !st.withdrawn).flatMap(st =>
-  st.prs.filter(pr => pr.state === 'OPEN').flatMap(pr => {
+  st.prs.filter(pr => pr.state === 'open').flatMap(pr => {
     const entry = entries.find(e => e.repo === pr.repo)
     return entry ? [{ entry, branch: st.branch, pr }] : []
   }))
@@ -4958,7 +4959,7 @@ const openStagePrs = (work, stack, entries = work.repos) => stack.filter(st => !
 function pagesForNext (cfg, work, repos, states, stack) {
   const facts = repos.flatMap((r, i) => {
     const entry = work.repos[i]
-    if (r.pr?.state === 'OPEN') return [pageFact(cfg, work, entry, states[i].pr)]
+    if (r.pr?.state === 'open') return [pageFact(cfg, work, entry, states[i].pr)]
     const pushedWithNoPr = !r.pr && !r.prUnknown && !r.merged && !r.missing && r.pushed && r.unpushed === 0
     const before = pushedWithNoPr ? pageFactBefore(cfg, work, entry, states[i].base || entry.base) : null
     return before ? [before] : []
@@ -4980,7 +4981,7 @@ function adoptedPrs (cfg, work, entries = work.repos) {
     let pr = null
     const failed = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, b.branch) })
     if (failed) return [{ entry, branch: b.branch, pr: null, adopted: true, error: `GitHub would not say whether a PR is open (${failed})` }]
-    return pr?.state === 'OPEN' ? [{ entry, branch: b.branch, pr, adopted: true }] : []
+    return pr?.state === 'open' ? [{ entry, branch: b.branch, pr, adopted: true }] : []
   }))
 }
 
@@ -5060,7 +5061,7 @@ function adoption (text, flags) {
   }
   if (pr.branch.includes(':')) die(`${named.url} is from a fork (${pr.branch}), so its branch is none of ${repoSpec(entry)}'s — nothing adopted`)
   if (workBranches(work).includes(pr.branch)) return step(`${entry.repo}: ${which} is already ${work.id}'s, on its ${pr.branch === work.branch ? 'work branch' : 'stage'} — nothing to adopt`)
-  if (pr.state !== 'OPEN') die(`${named.url} is ${pr.state.toLowerCase()}, and a page describes an open PR — nothing adopted`)
+  if (pr.state !== 'open') die(`${named.url} is ${pr.state}, and a page describes an open PR — nothing adopted`)
   if (found?.adoptedAt) return step(`${entry.repo}: ${which} is already ${work.id}'s`)
   ensureBranchRecord(entry, pr.branch, null).adoptedAt = new Date().toISOString()
   saveWork(cfg, work)
@@ -5076,7 +5077,7 @@ function pagePrs (cfg, work, entries) {
   const rows = entries.map(entry => {
     const { pr, prError } = prAndBase(cfg, entry, work.branch)
     if (prError) return { entry, branch: work.branch, pr: null, error: `GitHub would not say whether a PR is open (${prError})` }
-    if (pr?.state !== 'OPEN') return { entry, branch: work.branch, pr: null, error: 'no open PR, and a page describes one' }
+    if (pr?.state !== 'open') return { entry, branch: work.branch, pr: null, error: 'no open PR, and a page describes one' }
     return { entry, branch: work.branch, pr }
   })
   return [...rows, ...openStagePrs(work, stack, entries), ...adoptedPrs(cfg, work, entries)]
@@ -5232,7 +5233,7 @@ function pageOutside (text, flags) {
   const { org, repo: name } = prFromUrl(pr.url) || named
   const entry = { org, repo: name }
   const spec = repoSpec(entry)
-  const notOpen = pr.state && pr.state !== 'OPEN' ? `${spec}#${pr.number} is ${pr.state.toLowerCase()}` : null
+  const notOpen = pr.state && pr.state !== 'open' ? `${spec}#${pr.number} is ${pr.state}` : null
   if (flags.publish !== undefined) {
     const { html, metas } = readBuiltPage(flags.publish, (wanted, built, said) => wanted === pr.url.toLowerCase() || die(`${built} describes ${said}, not ${pr.url} — nothing published`))
     const url = writePage(cfg, entry, pr.number, html, metas.head, { root, allowPublic: flags.public === true })
@@ -5296,7 +5297,7 @@ function refreshPrs (cfg, work, stack) {
   for (const entry of work.repos) {
     const { pr, prError } = prAndBase(cfg, entry, work.branch)
     if (prError) { warn(`${entry.repo}: GitHub would not say whether a PR is open (${prError}) — nothing refreshed`); continue }
-    if (pr?.state !== 'OPEN') { step(`${entry.repo}: no open PR — nothing to refresh`); continue }
+    if (pr?.state !== 'open') { step(`${entry.repo}: no open PR — nothing to refresh`); continue }
     const spec = repoSpec(entry)
     const tickets = prTickets(cfg, work, stack, spec)
     const text = prText(cfg, work, stack, { spec, link: linkOrSay(cfg, spec), number: pr.number, tickets })
@@ -5344,7 +5345,7 @@ function branchRows (cfg, work) {
     for (const b of known.values()) {
       let pr = null
       const prError = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, b.branch) })
-      const recorded = b.pr ? { ...b.pr, state: 'MERGED', recorded: true } : null
+      const recorded = b.pr ? { ...b.pr, state: 'merged', recorded: true } : null
       const absent = Boolean(b.absent && !pr && !recorded)
       if (absent && !prError) continue
       rows.push({
@@ -5355,7 +5356,7 @@ function branchRows (cfg, work) {
         // What the branch sits on now, for the checks that refuse over it: an open pull request's
         // base, and git's otherwise. A closed one's base is where it sat when it closed, and a
         // rebase since is the usual reason it closed.
-        cutOn: (!prError && pr?.state === 'OPEN' && pr.base) || b.base,
+        cutOn: (!prError && pr?.state === 'open' && pr.base) || b.base,
         pr: pr || recorded,
         prError: prError || null,
         absent,
@@ -5443,7 +5444,7 @@ cmds.stage = ({ flags, positional }) => {
     // Not while GitHub would not say: the branch may be gone because the stage landed.
     else if (!st.withdrawn && !st.prUnknown) say(`       ${C.dim('not cut in any repo yet')}`)
     for (const pr of st.prs) {
-      say(`       ${C.dim(`${pr.repo}: PR #${pr.number} ${pr.state.toLowerCase()} ${pr.url}`)}`)
+      say(`       ${C.dim(`${pr.repo}: PR #${pr.number} ${pr.state} ${pr.url}`)}`)
     }
     // Said out loud rather than left to read as "no PR": the two look identical otherwise,
     // and only one of them means there is nothing to review.
@@ -5482,8 +5483,8 @@ function withdrawStage (cfg, work, branch, flags) {
   if (replaced.length) die(`${replaced.join(', ')} was replaced by ${branch} — withdraw that first, or the record says the work went nowhere`)
   const rows = branchRows(cfg, work)
   const st = stackOf(work, rows).find(s => s.branch === branch)
-  const merged = st.prs.filter(pr => pr.state === 'MERGED')
-  const open = st.prs.filter(pr => pr.state === 'OPEN')
+  const merged = st.prs.filter(pr => pr.state === 'merged')
+  const open = st.prs.filter(pr => pr.state === 'open')
   if (merged.length) die(`${branch} has landed in ${merged.map(pr => pr.repo).join(', ')} — it is in ${work.branch}, so it cannot be withdrawn`)
   if (open.length) die(`${branch} has ${open.map(pr => `PR #${pr.number} open in ${pr.repo}`).join(', ')} — close it first, then withdraw the stage`)
   if (st.prUnknown) die(`GitHub would not say whether ${branch} has a PR in ${st.prUnknown.join(', ')} — nothing recorded`)
@@ -5581,8 +5582,8 @@ function landStages (cfg, work, branch, flags) {
     const prs = []
     for (const st of upTo.filter(s => s.repos.includes(entry.repo))) {
       const pr = st.prs.find(p => p.repo === entry.repo)
-      if (pr?.state === 'MERGED') continue
-      if (pr?.state === 'OPEN') prs.push({ ...pr, branch: st.branch })
+      if (pr?.state === 'merged') continue
+      if (pr?.state === 'open') prs.push({ ...pr, branch: st.branch })
       else problems.push(`${st.branch} has no open PR in ${entry.repo}`)
     }
     if (!prs.length) continue
@@ -5674,6 +5675,9 @@ function heldIn (cfg, entry, number, workBranch) {
   return { ...held, problem }
 }
 
+// What each readiness field is, for a sentence naming a word rig could not read in it.
+const UNREAD_FIELDS = { checks: 'its checks are', decision: 'its review decision is', mergeable: 'whether it merges cleanly is' }
+
 // Why a stage PR is not one to merge, or null when it is. `ready` is `prReadiness`'s answer.
 // A rollup of null is a head with no checks set up, which the hand-over reads the same way.
 function unready (ready) {
@@ -5681,11 +5685,14 @@ function unready (ready) {
   // The head is what the merge is pinned to, so one not said is a merge nothing pins.
   if (!ready.head) return 'GitHub would not say which commit it is at'
   if (ready.draft) return 'it is a draft'
-  if (ready.mergeable === 'CONFLICTING') return 'it conflicts with the branch it merges into'
-  if (['FAILURE', 'ERROR'].includes(ready.checks)) return 'its checks are failing'
-  if (ready.checks && ready.checks !== 'SUCCESS') return 'its checks have not passed yet'
-  if (ready.decision === 'CHANGES_REQUESTED') return 'changes are requested'
-  if (ready.decision === 'REVIEW_REQUIRED') return 'it needs an approving review before it can merge'
+  // A field GitHub said in a word rig has none for is one rig cannot vouch for, so it refuses.
+  const unread = Object.entries(ready.unread || {}).map(([field, said]) => `GitHub says ${UNREAD_FIELDS[field]} ${said}, which rig does not understand`)
+  if (unread.length) return unread.join('; ')
+  if (ready.mergeable === 'conflicting') return 'it conflicts with the branch it merges into'
+  if (ready.checks === 'failing') return 'its checks are failing'
+  if (ready.checks && ready.checks !== 'passing') return 'its checks have not passed yet'
+  if (ready.decision === 'changes-requested') return 'changes are requested'
+  if (ready.decision === 'review-required') return 'it needs an approving review before it can merge'
   if (ready.requested > 0) return 'a review is requested and not given — that merge is the reviewer\'s'
   return null
 }
@@ -5815,7 +5822,7 @@ function stageBase (cfg, work, entry, branch) {
   const unheld = []
   for (const st of carried) {
     const pr = st.prs.find(p => p.repo === repo)
-    if (pr?.state !== 'MERGED') { open.push(st.branch); continue }
+    if (pr?.state !== 'merged') { open.push(st.branch); continue }
     const copies = t.tips({ org, repo, branch: st.branch })
     const shas = [pr.head, pr.merge].filter(Boolean)
     if ([...shas, copies.local, copies.remote].filter(Boolean).some(held)) continue
@@ -6508,7 +6515,7 @@ cmds.close = ({ flags }) => {
   // conversation. `rig next` offers each while the work is open, and each is recorded after the
   // close when asked for (decision 220).
   if (abandoned) {
-    const open = verdict.repos.filter(v => v.pr && v.pr.state === 'OPEN')
+    const open = verdict.repos.filter(v => v.pr && v.pr.state === 'open')
     // Named rather than closed: closing someone's pull request is an outward-facing act, and
     // an abandoned work is exactly the case where someone else may still want what is on it.
     for (const v of open) say(`  ${C.dim(`${v.repo}: PR #${v.pr.number} left open — ${v.pr.url}`)}`)
@@ -6787,7 +6794,7 @@ cmds.reopen = ({ flags, positional }) => {
     let pr = null
     const error = trackerFailure(() => { pr = hostFor(r.org, cfg).prForBranch(r.org, r.repo, work.branch) })
     if (error) die(`GitHub would not say whether ${r.repo}'s PR merged (${error}), and ${id}'s close may have landed it — run this again once GitHub answers`)
-    return pr?.state === 'MERGED' ? pr.number : null
+    return pr?.state === 'merged' ? pr.number : null
   })
   if (landed) die(`${id} landed — ${landed.map(p => `${p.repo}'s PR #${p.number}`).join(', ')} merged; a new work on its ticket is the way on`)
   const stopped = stoppedOn(work)
@@ -6909,7 +6916,7 @@ function dropMergedBranches (cfg, work, states, stack, { remote = true } = {}) {
   const merged = [
     ...work.repos.map((entry, i) => ({ entry, branch: work.branch, pr: states[i].pr })),
     ...stack.flatMap(st => st.prs.map(pr => ({ entry: work.repos.find(r => r.repo === pr.repo), branch: st.branch, pr }))),
-  ].filter(b => b.entry && b.pr?.state === 'MERGED')
+  ].filter(b => b.entry && b.pr?.state === 'merged')
   for (const { entry, branch, pr } of merged) {
     if (!pr.head) {
       say(`  ${C.dim(`${entry.repo}: kept ${branch} — GitHub did not say which commit PR #${pr.number} merged`)}`)

@@ -568,18 +568,18 @@ test('prTiming: a lookup GitHub refused is an error, never a work with no first 
     process.env.RIG_FAKE_GITHUB = stateFile
     // `{}`: a data root whose rig.json names no host, so acme is on the default one.
     const answer = prTiming({}, { org: 'acme', repo: 'billing', base: 'main', path: path.join(tmp, 'gone') },
-      { number: 12, state: 'MERGED' })
+      { number: 12, state: 'merged' })
     assert.equal(answer.firstCommitAt, null)
     assert.match(answer.error, /gh not found on PATH/)
 
-    // terminalPr is the narrow shape a MERGED pr is stored in (`rig close`, `rig backfill`):
+    // terminalPr is the narrow shape a merged pr is stored in (`rig close`, `rig backfill`):
     // the same refusal turns into "nothing to store", never a record built from guesses —
     // the no-negative-caching half of the contract. Reusing this test's GitHub, rather than
     // pointing `RIG_FAKE_GITHUB` at a second fixture: the adapter rig.mjs picks is resolved
     // once and memoized for the life of the process, so a second in-process fixture in this
     // file would be silently ignored.
     const { record, error } = terminalPr({}, { org: 'acme', repo: 'billing', base: 'main', path: path.join(tmp, 'gone') },
-      { number: 12, url: 'u', state: 'MERGED', openedAt: 'o', mergedAt: 'm' })
+      { number: 12, url: 'u', state: 'merged', openedAt: 'o', mergedAt: 'm' })
     assert.equal(record, undefined)
     assert.match(error, /gh not found on PATH/)
   } finally {

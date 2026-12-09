@@ -108,7 +108,7 @@ test('status shows both bases, and measures the distance from the live one', () 
     'the record alone would say `base main`, and a bare `feat/lower` would hide that it does')
   assert.match(out, /commits 1 ahead · 0 behind/,
     'one commit of this work — measured from main it would claim the PR underneath too')
-  assert.match(out, /pr {6}#7 OPEN/)
+  assert.match(out, /pr {6}#7 open/)
 
   assert.deepEqual(recordBytes(), before, 'nothing about the live base is written down')
 })

@@ -233,7 +233,7 @@ skipped, and none waits. rig records the choice and what the agent decided.
    branches and PRs every time it is shown — see `bin/phase.mjs`. A merged PR's terminal
    facts (`number`, `url`, `openedAt`, `firstCommitAt`, `firstReviewAt`, `approvedAt`,
    `mergedAt`) are the other thing stored, recorded by `rig close` and `rig backfill` once a
-   PR is `MERGED` — a terminal fact cannot go stale the way branch or PR state can, which is
+   PR is `merged` — a terminal fact cannot go stale the way branch or PR state can, which is
    what makes storing it a different act from storing state.
 
    The **outcome** is the third: what changed for someone and why that is good, in a sentence

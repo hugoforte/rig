@@ -110,6 +110,23 @@ test('a stage PR whose checks have not passed yet refuses the whole landing', ()
   refusesOver('pending', 251, { checks: 'PENDING' }, /#252 \(feat\/pending-two\): its checks have not passed yet/)
 })
 
+test('a stage PR whose checks errored reads as failing, and refuses the whole landing', () => {
+  refusesOver('errored', 501, { checks: 'ERROR' }, /#502 \(feat\/errored-two\): its checks are failing/)
+})
+
+test('a stage PR with a required check nothing has reported reads as pending, and refuses the whole landing', () => {
+  refusesOver('expected', 511, { checks: 'EXPECTED' }, /#512 \(feat\/expected-two\): its checks have not passed yet/)
+})
+
+test('a stage PR whose checks GitHub says in a word rig does not understand refuses the whole landing, naming the word', () => {
+  refusesOver('shelved', 521, { checks: 'SHELVED' }, /#522 \(feat\/shelved-two\): GitHub says its checks are SHELVED, which rig does not understand/)
+})
+
+test('a stage PR whose review decision or merge GitHub says in a word rig does not understand refuses the whole landing', () => {
+  refusesOver('odd-decision', 531, { reviewDecision: 'SHELVED' }, /#532 \(feat\/odd-decision-two\): GitHub says its review decision is SHELVED, which rig does not understand/)
+  refusesOver('odd-merge', 541, { mergeable: 'SHELVED' }, /#542 \(feat\/odd-merge-two\): GitHub says whether it merges cleanly is SHELVED, which rig does not understand/)
+})
+
 test('a stage PR with a review requested and not given refuses the whole landing, since that merge is the reviewer\'s', () => {
   refusesOver('requested', 261, { reviewRequests: 1 }, /#262 \(feat\/requested-two\): a review is requested and not given — that merge is the reviewer's/)
 })

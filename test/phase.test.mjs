@@ -11,8 +11,8 @@ const AT = '2026-09-19T10:00:00.000Z'
 // A work record, as thin as the phase needs it.
 const work = (over = {}) => ({ id: 'w', branch: 'feat/x', repos: [], ...over })
 const repo = (over = {}) => ({ repo: 'r', merged: false, pr: null, ...over })
-const merged = n => repo({ merged: true, pr: { number: n, state: 'MERGED' } })
-const open = n => repo({ pr: { number: n, state: 'OPEN' } })
+const merged = n => repo({ merged: true, pr: { number: n, state: 'merged' } })
+const open = n => repo({ pr: { number: n, state: 'open' } })
 
 test('the phases are ordered, and the terminal ones are not among them', () => {
   assert.deepEqual(PHASES, ['planning', 'designing', 'building', 'reviewing', 'landing'])

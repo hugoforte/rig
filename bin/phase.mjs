@@ -59,8 +59,6 @@ export const GATES = { designed: 'designedAt', reviewed: 'reviewedAt', learned: 
 export const STOP_WORDS = { repos: 'the repo set', design: 'the design' }
 export const STOPPABLE = Object.keys(STOP_WORDS)
 
-const MERGED = 'MERGED'
-
 // The gates a record has passed, each with its date, in the order they were passed: a lesson
 // review recorded after the close is listed after it. Ties keep the order of `GATES`.
 export const gatesOf = work =>
@@ -181,7 +179,7 @@ export function contradictions (work, repos = []) {
   // work changed. It is the reason this one is `rig status`'s to report and not `doctor`'s.
   if (work.closedAt && !work.abandonedAt && !work.forcedAt) {
     for (const r of repos) {
-      if (r.pr && r.pr.state === 'OPEN') {
+      if (r.pr && r.pr.state === 'open') {
         found.push(`${work.id}: closed, but ${r.repo} still has PR #${r.pr.number} open`)
       }
     }
