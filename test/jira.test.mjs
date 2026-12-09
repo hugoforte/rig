@@ -68,27 +68,27 @@ test('twg adapter: a transition with no toName is not taken to lead where its ow
 })
 
 test('twg adapter: getIssue reads summary and description from the issue fields', () => {
-  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'KTLO-42', fields: { summary: 'A bug', description: 'Steps to reproduce' } } }))
-  assert.deepEqual(twg.getIssue('KTLO-42'), { title: 'A bug', body: 'Steps to reproduce' })
-  assert.deepEqual(calls[0], ['jira', 'workitem', 'get', 'KTLO-42', '-o', 'json', '--output-summary', 'none', '--fields', 'summary,description'])
+  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'PROJ-42', fields: { summary: 'A bug', description: 'Steps to reproduce' } } }))
+  assert.deepEqual(twg.getIssue('PROJ-42'), { title: 'A bug', body: 'Steps to reproduce' })
+  assert.deepEqual(calls[0], ['jira', 'workitem', 'get', 'PROJ-42', '-o', 'json', '--output-summary', 'none', '--fields', 'summary,description'])
 })
 
 test('twg adapter: getIssue fails with twg\'s own error when twg fails', () => {
   const { twg } = canned(() => ({ code: 1, err: 'HTTP 404: Issue does not exist' }))
-  assert.throws(() => twg.getIssue('KTLO-999'), /Issue does not exist/)
+  assert.throws(() => twg.getIssue('PROJ-999'), /Issue does not exist/)
 })
 
 test('twg adapter: getIssue fails loudly on a JSON shape it cannot read', () => {
-  const { twg } = canned(() => '{"data":{"key":"KTLO-1"}}')
-  assert.throws(() => twg.getIssue('KTLO-1'), /could not read summary\/description/)
+  const { twg } = canned(() => '{"data":{"key":"PROJ-1"}}')
+  assert.throws(() => twg.getIssue('PROJ-1'), /could not read summary\/description/)
 })
 
 // The shape twg 1.1's `twg jira workitem KEY -o json` returned, which the guessed shapes above
 // did not cover: `data` is an array of workitems, and `description` is ADF, not a string.
 // See hugoforte/rig#22 — the fetch failed outright on the first ticket that had one.
 test('twg adapter: getIssue reads a workitem returned as an array under data', () => {
-  const { twg } = canned(() => JSON.stringify({ data: [{ key: 'KTLO-1455', summary: 'Import Payabli tokens', description: 'Plain enough' }] }))
-  assert.deepEqual(twg.getIssue('KTLO-1455'), { title: 'Import Payabli tokens', body: 'Plain enough' })
+  const { twg } = canned(() => JSON.stringify({ data: [{ key: 'PROJ-77', summary: 'Import saved tokens', description: 'Plain enough' }] }))
+  assert.deepEqual(twg.getIssue('PROJ-77'), { title: 'Import saved tokens', body: 'Plain enough' })
 })
 
 // A real twg 1.3.3 `jira workitem get` answer, cut down: an array under `data`, with the
@@ -122,31 +122,31 @@ test('twg adapter: getIssue flattens an ADF description to plain text', () => {
       description: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Steps to reproduce' }] }] },
     }],
   }))
-  assert.equal(twg.getIssue('KTLO-42').body, 'Steps to reproduce')
+  assert.equal(twg.getIssue('PROJ-42').body, 'Steps to reproduce')
 })
 
 test('twg adapter: getIssue keeps the summary when the description is an empty ADF doc', () => {
   const { twg } = canned(() => JSON.stringify({ data: [{ summary: 'A bug', description: { type: 'doc', version: 1, content: [] } }] }))
-  assert.deepEqual(twg.getIssue('KTLO-42'), { title: 'A bug', body: '' })
+  assert.deepEqual(twg.getIssue('PROJ-42'), { title: 'A bug', body: '' })
 })
 
 test('twg adapter: getIssue keeps the summary when there is no description at all', () => {
   const { twg } = canned(() => JSON.stringify({ data: [{ summary: 'A bug' }] }))
-  assert.deepEqual(twg.getIssue('KTLO-42'), { title: 'A bug', body: '' })
+  assert.deepEqual(twg.getIssue('PROJ-42'), { title: 'A bug', body: '' })
 })
 
 test('twg adapter: getIssue reads the description when there is no summary', () => {
   const { twg } = canned(() => JSON.stringify({ data: [{ description: 'Just a body' }] }))
-  assert.deepEqual(twg.getIssue('KTLO-42'), { title: '', body: 'Just a body' })
+  assert.deepEqual(twg.getIssue('PROJ-42'), { title: '', body: 'Just a body' })
 })
 
-// KTLO-1455's description was exactly this: one embedCard and nothing else. A card carries
+// One real ticket's description was exactly this: one embedCard and nothing else. A card carries
 // its URL in attrs and has no text child, so dropping it would leave an empty brief.
 test('twg adapter: getIssue reads a card-only ADF description as its URL', () => {
   const { twg } = canned(() => JSON.stringify({
-    data: [{ summary: 'Import Payabli tokens', description: { type: 'doc', version: 1, content: [{ type: 'embedCard', attrs: { url: 'https://example.atlassian.net/wiki/spaces/X/pages/1' } }] } }],
+    data: [{ summary: 'Import saved tokens', description: { type: 'doc', version: 1, content: [{ type: 'embedCard', attrs: { url: 'https://example.atlassian.net/wiki/spaces/X/pages/1' } }] } }],
   }))
-  assert.equal(twg.getIssue('KTLO-1455').body, 'https://example.atlassian.net/wiki/spaces/X/pages/1')
+  assert.equal(twg.getIssue('PROJ-77').body, 'https://example.atlassian.net/wiki/spaces/X/pages/1')
 })
 
 test('twg adapter: getIssue keeps a link\'s target alongside its text', () => {
@@ -156,7 +156,7 @@ test('twg adapter: getIssue keeps a link\'s target alongside its text', () => {
       { type: 'text', text: 'the design', marks: [{ type: 'link', attrs: { href: 'https://example.com/d' } }] },
     ] }] } }],
   }))
-  assert.equal(twg.getIssue('KTLO-42').body, 'see the design (https://example.com/d)')
+  assert.equal(twg.getIssue('PROJ-42').body, 'see the design (https://example.com/d)')
 })
 
 test('twg adapter: getIssue separates ADF paragraphs with a blank line', () => {
@@ -166,19 +166,19 @@ test('twg adapter: getIssue separates ADF paragraphs with a blank line', () => {
       { type: 'paragraph', content: [{ type: 'text', text: 'Second.' }] },
     ] } }],
   }))
-  assert.equal(twg.getIssue('KTLO-42').body, 'First.\n\nSecond.')
+  assert.equal(twg.getIssue('PROJ-42').body, 'First.\n\nSecond.')
 })
 
 // twg's --description-format defaults to html, so a multi-paragraph markdown brief sent
 // without the flag arrives as one run-on paragraph (hugoforte/rig#54).
 test('twg adapter: createIssue passes summary, description and fields, and reads the new key', () => {
-  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'KTLO-43' } }))
+  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'PROJ-43' } }))
   const key = twg.createIssue({
-    project: 'KTLO', type: 'Task', summary: 'New work', description: 'The brief',
+    project: 'PROJ', type: 'Task', summary: 'New work', description: 'The brief',
     assignee: 'me', fields: { customfield_10020: 7 },
   })
-  assert.equal(key, 'KTLO-43')
-  assert.deepEqual(calls[0], ['jira', 'workitem', 'create', '--space', 'KTLO', '--type', 'Task',
+  assert.equal(key, 'PROJ-43')
+  assert.deepEqual(calls[0], ['jira', 'workitem', 'create', '--space', 'PROJ', '--type', 'Task',
     '--summary', 'New work', '--description', 'The brief', '--description-format', 'markdown',
     '--assignee', 'me', '--field', 'customfield_10020=7', '-o', 'json', '--output-summary', 'none', '-y'])
 })
@@ -213,9 +213,9 @@ test('twg adapter: createIssue sends an object field value as JSON', () => {
 })
 
 test('twg adapter: createIssue omits --assignee and --field when there are none', () => {
-  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'KTLO-44' } }))
-  twg.createIssue({ project: 'KTLO', type: 'Task', summary: 'S', description: 'D', fields: {} })
-  assert.deepEqual(calls[0], ['jira', 'workitem', 'create', '--space', 'KTLO', '--type', 'Task',
+  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'PROJ-44' } }))
+  twg.createIssue({ project: 'PROJ', type: 'Task', summary: 'S', description: 'D', fields: {} })
+  assert.deepEqual(calls[0], ['jira', 'workitem', 'create', '--space', 'PROJ', '--type', 'Task',
     '--summary', 'S', '--description', 'D', '--description-format', 'markdown', '-o', 'json', '--output-summary', 'none', '-y'])
 })
 
@@ -249,11 +249,11 @@ test('twg adapter: createIssue keeps twg\'s own error when the create fails', ()
 // list of PR links, and twg would otherwise read it as html.
 test('twg adapter: commentIssue posts the body as markdown and surfaces twg\'s error', () => {
   const { calls, twg } = canned(() => '')
-  twg.commentIssue('KTLO-42', 'Closed by rig close.')
-  assert.deepEqual(calls[0], ['jira', 'workitem', 'comment', 'create', '--issue-id', 'KTLO-42',
+  twg.commentIssue('PROJ-42', 'Closed by rig close.')
+  assert.deepEqual(calls[0], ['jira', 'workitem', 'comment', 'create', '--issue-id', 'PROJ-42',
     '--body', 'Closed by rig close.', '--body-format', 'markdown'])
   const failing = canned(() => ({ code: 1, err: 'HTTP 403: Forbidden' })).twg
-  assert.throws(() => failing.commentIssue('KTLO-42', 'x'), /HTTP 403: Forbidden/)
+  assert.throws(() => failing.commentIssue('PROJ-42', 'x'), /HTTP 403: Forbidden/)
 })
 
 test('twg adapter: fieldMetadata lists each field\'s id, name and allowed values', () => {
@@ -265,11 +265,11 @@ test('twg adapter: fieldMetadata lists each field\'s id, name and allowed values
       ],
     },
   }))
-  assert.deepEqual(twg.fieldMetadata('KTLO', 'Task'), [
+  assert.deepEqual(twg.fieldMetadata('PROJ', 'Task'), [
     { id: 'customfield_10058', name: 'Story Points', allowedValues: [] },
     { id: 'customfield_10755', name: 'Components', allowedValues: [{ id: '10755', name: 'Payments' }] },
   ])
-  assert.deepEqual(calls[0], ['jira', 'workitem', 'field', 'create-metadata', '--space', 'KTLO', '--type', 'Task', '-o', 'json', '--output-summary', 'none'])
+  assert.deepEqual(calls[0], ['jira', 'workitem', 'field', 'create-metadata', '--space', 'PROJ', '--type', 'Task', '-o', 'json', '--output-summary', 'none'])
 })
 
 // A real twg 1.3.3 `field create-metadata` answer, cut down. An option field's allowed
@@ -298,23 +298,23 @@ test('twg adapter: fieldMetadata reads twg 1.3\'s apiVersion 2 answer', () => {
 
 test('twg adapter: fieldMetadata fails loudly on a JSON shape it cannot read', () => {
   const { twg } = canned(() => '{"data":{}}')
-  assert.throws(() => twg.fieldMetadata('KTLO', 'Task'), /could not read fields/)
+  assert.throws(() => twg.fieldMetadata('PROJ', 'Task'), /could not read fields/)
 })
 
 test('twg adapter: projectComponents reads the REST passthrough\'s array of components', () => {
-  const { calls, twg } = canned(() => JSON.stringify([{ id: 11023, name: 'InfoManagerWeb' }, { id: 11024, name: 'Payments' }]))
-  assert.deepEqual(twg.projectComponents('KTLO'), [{ id: '11023', name: 'InfoManagerWeb' }, { id: '11024', name: 'Payments' }])
-  assert.deepEqual(calls[0], ['api', 'jira:/rest/api/3/project/KTLO/components'])
+  const { calls, twg } = canned(() => JSON.stringify([{ id: 11023, name: 'Web' }, { id: 11024, name: 'Payments' }]))
+  assert.deepEqual(twg.projectComponents('PROJ'), [{ id: '11023', name: 'Web' }, { id: '11024', name: 'Payments' }])
+  assert.deepEqual(calls[0], ['api', 'jira:/rest/api/3/project/PROJ/components'])
 })
 
 test('twg adapter: projectComponents also reads the paginated { values } shape', () => {
-  const { twg } = canned(() => JSON.stringify({ values: [{ id: '11023', name: 'InfoManagerWeb' }] }))
-  assert.deepEqual(twg.projectComponents('KTLO'), [{ id: '11023', name: 'InfoManagerWeb' }])
+  const { twg } = canned(() => JSON.stringify({ values: [{ id: '11023', name: 'Web' }] }))
+  assert.deepEqual(twg.projectComponents('PROJ'), [{ id: '11023', name: 'Web' }])
 })
 
 test('twg adapter: projectComponents fails loudly on a JSON shape it cannot read', () => {
-  const { twg } = canned(() => '{"errorMessages":["No project could be found with key KTLO"]}')
-  assert.throws(() => twg.projectComponents('KTLO'), /could not read components/)
+  const { twg } = canned(() => '{"errorMessages":["No project could be found with key PROJ"]}')
+  assert.throws(() => twg.projectComponents('PROJ'), /could not read components/)
 })
 
 // A real twg 1.3.3 `sprint snapshot` answer, cut down: one `sprint`, which is twg's pick
@@ -360,36 +360,36 @@ test('twg adapter: activeSprintId fails loudly on a sprint that is not active', 
 
 const world = () => ({
   present: true,
-  issues: { 'KTLO-1': { title: 'Existing', body: 'desc', comments: [] } },
-  fields: { KTLO: { Task: [
+  issues: { 'PROJ-1': { title: 'Existing', body: 'desc', comments: [] } },
+  fields: { PROJ: { Task: [
     { id: 'customfield_10058', name: 'Story Points', allowedValues: [] },
     { id: 'customfield_10755', name: 'Components', allowedValues: [{ id: '10755', name: 'Payments' }] },
   ] } },
-  components: { KTLO: [{ id: '11023', name: 'InfoManagerWeb' }] },
+  components: { PROJ: [{ id: '11023', name: 'Web' }] },
   boards: { 123: 7 },   // board id -> active sprint id
 })
 
 test('in-memory adapter: getIssue and commentIssue read and mutate canned issues', () => {
   const state = world()
   const twg = twgInMemory(state)
-  assert.deepEqual(twg.getIssue('KTLO-1'), { title: 'Existing', body: 'desc' })
-  twg.commentIssue('KTLO-1', 'done')
-  assert.deepEqual(state.issues['KTLO-1'].comments, ['done'])
-  assert.throws(() => twg.getIssue('KTLO-999'), /KTLO-999/)
+  assert.deepEqual(twg.getIssue('PROJ-1'), { title: 'Existing', body: 'desc' })
+  twg.commentIssue('PROJ-1', 'done')
+  assert.deepEqual(state.issues['PROJ-1'].comments, ['done'])
+  assert.throws(() => twg.getIssue('PROJ-999'), /PROJ-999/)
 })
 
 test('in-memory adapter: createIssue numbers a new key under the project and records the fields', () => {
   const state = world()
   const twg = twgInMemory(state)
-  const key = twg.createIssue({ project: 'KTLO', type: 'Task', summary: 'New', description: 'D', assignee: 'me', fields: { customfield_10058: 3 } })
-  assert.equal(key, 'KTLO-2')
-  assert.deepEqual(state.issues['KTLO-2'], { title: 'New', body: 'D', assignee: 'me', fields: { customfield_10058: 3 }, comments: [] })
+  const key = twg.createIssue({ project: 'PROJ', type: 'Task', summary: 'New', description: 'D', assignee: 'me', fields: { customfield_10058: 3 } })
+  assert.equal(key, 'PROJ-2')
+  assert.deepEqual(state.issues['PROJ-2'], { title: 'New', body: 'D', assignee: 'me', fields: { customfield_10058: 3 }, comments: [] })
 })
 
 test('in-memory adapter: fieldMetadata, projectComponents and activeSprintId read the canned tables', () => {
   const twg = twgInMemory(world())
-  assert.equal(twg.fieldMetadata('KTLO', 'Task')[0].name, 'Story Points')
-  assert.deepEqual(twg.projectComponents('KTLO'), [{ id: '11023', name: 'InfoManagerWeb' }])
+  assert.equal(twg.fieldMetadata('PROJ', 'Task')[0].name, 'Story Points')
+  assert.deepEqual(twg.projectComponents('PROJ'), [{ id: '11023', name: 'Web' }])
   assert.deepEqual(twg.projectComponents('OTHER'), [])
   assert.equal(twg.activeSprintId(123), 7)
   assert.equal(twg.activeSprintId(999), null)
@@ -398,7 +398,7 @@ test('in-memory adapter: fieldMetadata, projectComponents and activeSprintId rea
 test('in-memory adapter: present false makes every call fail like a missing twg', () => {
   const twg = twgInMemory({ ...world(), present: false })
   assert.equal(twg.version(), null)
-  assert.throws(() => twg.getIssue('KTLO-1'), /twg not found on PATH/)
+  assert.throws(() => twg.getIssue('PROJ-1'), /twg not found on PATH/)
 })
 
 // ------------------------------------------------- rig.json fields -> what twg is given
@@ -406,60 +406,60 @@ test('in-memory adapter: present false makes every call fail like a missing twg'
 // `resolveJiraFields` is the Jira provider's, but everything it asks about is this module's
 // interface, so it is exercised here against the in-memory adapter. The create-metadata
 // table below is the shape a real Jira answers with: custom fields only. No system field
-// is ever in it (hugoforte/rig#45 — 31 entries for KTLO/Story, every one a
+// is ever in it (hugoforte/rig#45 — 31 entries for PROJ/Story, every one a
 // `customfield_*`), which is why rig has to know them by heart.
 const customFieldsOnly = () => ({
   present: true,
   issues: {},
-  fields: { KTLO: { Story: [{ id: 'customfield_10058', name: 'Story Points', allowedValues: [] }] } },
-  components: { KTLO: [{ id: '11023', name: 'InfoManagerWeb' }, { id: '11024', name: 'Payments' }] },
+  fields: { PROJ: { Story: [{ id: 'customfield_10058', name: 'Story Points', allowedValues: [] }] } },
+  components: { PROJ: [{ id: '11023', name: 'Web' }, { id: '11024', name: 'Payments' }] },
   boards: {},
 })
-const ktlo = (fields, type = 'Story') => ({ org: 'linenmaster', project: 'KTLO', type, fields })
+const jiraConfig = (fields, type = 'Story') => ({ org: 'acme', project: 'PROJ', type, fields })
 
 test('resolveJiraFields: a system field resolves although create-metadata omits it', () => {
   const resolved = resolveJiraFields(twgInMemory(customFieldsOnly()),
-    ktlo({ assignee: 'me', story_points: 3, components: ['InfoManagerWeb'] }), [])
+    jiraConfig({ assignee: 'me', story_points: 3, components: ['Web'] }), [])
   // `components` keeps Jira's own name as its id — there is no customfield_* to become —
   // and this is also the payload `--dry-run` prints, line for line.
   assert.deepEqual(resolved, { assignee: 'me', fields: { customfield_10058: 3, components: ['11023'] } })
 })
 
 test('resolveJiraFields: a component name resolves to its id from the project components', () => {
-  const resolved = resolveJiraFields(twgInMemory(customFieldsOnly()), ktlo({ components: 'Payments' }), [])
+  const resolved = resolveJiraFields(twgInMemory(customFieldsOnly()), jiraConfig({ components: 'Payments' }), [])
   assert.deepEqual(resolved.fields, { components: ['11024'] }, 'a bare name resolves like a list of one')
 })
 
 test('resolveJiraFields: a component the project does not have dies, listing the ones it does', () => {
-  assert.throws(() => resolveJiraFields(twgInMemory(customFieldsOnly()), ktlo({ components: ['Payment'] }), []),
-    /"Payment" is not a value for "Components" \(KTLO\) — known: InfoManagerWeb, Payments/)
+  assert.throws(() => resolveJiraFields(twgInMemory(customFieldsOnly()), jiraConfig({ components: ['Payment'] }), []),
+    /"Payment" is not a value for "Components" \(PROJ\) — known: Web, Payments/)
 })
 
 test('resolveJiraFields: system fields other than components pass through under their Jira name', () => {
   const resolved = resolveJiraFields(twgInMemory(customFieldsOnly()),
-    ktlo({ labels: ['ktlo'], priority: 'High', fix_versions: ['2026.9'] }), [])
-  assert.deepEqual(resolved.fields, { labels: ['ktlo'], priority: 'High', fixVersions: ['2026.9'] },
+    jiraConfig({ labels: ['jiraConfig'], priority: 'High', fix_versions: ['2026.9'] }), [])
+  assert.deepEqual(resolved.fields, { labels: ['jiraConfig'], priority: 'High', fixVersions: ['2026.9'] },
     'rig.json may spell it fix_versions; Jira calls it fixVersions')
 })
 
 test('resolveJiraFields: a name in neither create-metadata nor the system set still dies', () => {
-  assert.throws(() => resolveJiraFields(twgInMemory(customFieldsOnly()), ktlo({ compnoents: ['InfoManagerWeb'] }), []),
-    /no field named "compnoents" for KTLO\/Story/)
+  assert.throws(() => resolveJiraFields(twgInMemory(customFieldsOnly()), jiraConfig({ compnoents: ['Web'] }), []),
+    /no field named "compnoents" for PROJ\/Story/)
 })
 
 test('resolveJiraFields output reaches twg as --field arguments twg can shape', () => {
   const { fields } = resolveJiraFields(twgInMemory(customFieldsOnly()),
-    ktlo({ story_points: 3, components: ['InfoManagerWeb'], priority: 'High' }), [])
-  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'KTLO-2' } }))
-  twg.createIssue({ project: 'KTLO', type: 'Story', summary: 'S', description: 'D', fields })
+    jiraConfig({ story_points: 3, components: ['Web'], priority: 'High' }), [])
+  const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'PROJ-2' } }))
+  twg.createIssue({ project: 'PROJ', type: 'Story', summary: 'S', description: 'D', fields })
   assert.deepEqual(calls[0].filter((a, i) => calls[0][i - 1] === '--field'),
     ['customfield_10058=3', 'components=["11023"]', 'priority=High'])
 })
 
 test('resolveJiraFields: create-metadata wins over the system set when both know the name', () => {
-  // world()'s KTLO/Task does carry a Components field, with allowed values of its own that
-  // the project's component list (InfoManagerWeb) knows nothing about.
-  const resolved = resolveJiraFields(twgInMemory(world()), ktlo({ components: ['Payments'] }, 'Task'), [])
+  // world()'s PROJ/Task does carry a Components field, with allowed values of its own that
+  // the project's component list (Web) knows nothing about.
+  const resolved = resolveJiraFields(twgInMemory(world()), jiraConfig({ components: ['Payments'] }, 'Task'), [])
   assert.deepEqual(resolved.fields, { customfield_10755: ['10755'] })
 })
 

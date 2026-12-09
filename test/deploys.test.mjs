@@ -65,9 +65,9 @@ test('the key may be quoted, as YAML 1.1 readers want it', () => {
 })
 
 test('a filter matches the way GitHub matches: * stops at a slash, ** does not', () => {
-  assert.equal(branchMatches(['fix/**'], 'fix/KTLO-2028-im-reports-deep-link'), true)
+  assert.equal(branchMatches(['fix/**'], 'fix/PROJ-2028-reports-deep-link'), true)
   assert.equal(branchMatches(['fix/*'], 'fix/a/b'), false)
-  assert.equal(branchMatches(['fix/**'], 'feat/KTLO-2028-im-reports-deep-link'), false)
+  assert.equal(branchMatches(['fix/**'], 'feat/PROJ-2028-reports-deep-link'), false)
   assert.equal(branchMatches(['main'], 'main-ish'), false)
   assert.equal(branchMatches(['release/[0-9]+.x'], 'release/12.x'), true, 'a class and its + as GitHub reads them, the dot literal')
   assert.equal(branchMatches(['release/[0-9]+.x'], 'release/12ax'), false)
@@ -94,22 +94,22 @@ const workflows = [
 ]
 
 test('a branch is matched against every workflow, naming the file and the filter that took it', () => {
-  assert.deepEqual(pushTriggers(workflows, 'fix/KTLO-2028-im-reports-deep-link'), [
+  assert.deepEqual(pushTriggers(workflows, 'fix/PROJ-2028-reports-deep-link'), [
     { file: 'backend-deploy.yml', pattern: 'fix/**' },
     { file: 'frontend-deploy.yml', pattern: 'fix/**' },
   ])
-  assert.deepEqual(pushTriggers(workflows, 'feat/KTLO-2028-im-reports-deep-link'), [])
+  assert.deepEqual(pushTriggers(workflows, 'feat/PROJ-2028-reports-deep-link'), [])
 })
 
 test('the prefixes offered instead are the ones no workflow would run on', () => {
-  assert.deepEqual(quieterPrefixes(workflows, 'fix/KTLO-2028-x', ['feat', 'fix', 'chore']), ['feat', 'chore'])
+  assert.deepEqual(quieterPrefixes(workflows, 'fix/PROJ-2028-x', ['feat', 'fix', 'chore']), ['feat', 'chore'])
   assert.deepEqual(quieterPrefixes([{ file: 'a.yml', text: 'on:\n  push:\n    branches: ["*/**"]\n' }], 'fix/x', ['feat', 'fix']), [])
   assert.deepEqual(quieterPrefixes(workflows, 'my-own-branch', ['feat', 'fix']), [], 'a branch with no prefix has none to swap')
   assert.deepEqual(quieterPrefixes(workflows, 'release/1.31.0', ['feat', 'fix', 'chore']), [], 'a branch named by hand for what it deploys is offered no type')
 })
 
 test('the label names each workflow once, with its filter, and at most two prefixes that would be quiet', () => {
-  const hits = pushTriggers(workflows, 'fix/KTLO-2028-x')
+  const hits = pushTriggers(workflows, 'fix/PROJ-2028-x')
   assert.equal(pushTriggersLabel(hits, ['feat', 'chore', 'docs']),
     'a push runs backend-deploy.yml (fix/**), frontend-deploy.yml (fix/**) — `--type feat` or `chore` would not')
   assert.equal(pushTriggersLabel(hits, ['chore']),

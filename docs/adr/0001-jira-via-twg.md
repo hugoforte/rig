@@ -53,13 +53,13 @@ rig does three things with Jira, matching what it already does for GitHub:
   with per-org defaults from `rig.json` resolved first (below). `--parent PROJ-7` files it
   under an epic through twg's own `--parent`, never as a resolved field (DESIGN.md
   decisions 145–146).
-- **Fetch** (`rig new --key KTLO-42`): `twg jira workitem get` supplies the summary and
+- **Fetch** (`rig new --key PROJ-42`): `twg jira workitem get` supplies the summary and
   description, so the agent no longer has to fetch and pipe the brief itself for a
   Jira-tracked org. Piped stdin and `--title` still win when given.
 - **Write back on close**: a comment carrying the PR links and merge state, matching the
   content of GitHub's write-back. Unlike GitHub, rig **never transitions a Jira ticket**
-  — moving it (e.g. KTLO's two hops through "To Do" and "Start working" to reach "In
-  Progress") is org workflow, not rig's, and stays with the agent.
+  — moving it (in a project whose workflow needs two hops to reach In Progress, say) is
+  org workflow, not rig's, and stays with the agent.
 
 Everything rig sends Jira as prose — the create's description, the close comment — is
 **markdown**, declared as such (`--description-format markdown`, `--body-format
@@ -93,8 +93,8 @@ only sets `kind`/`project`); an agent (or a human) adds it directly to `rig.json
 same way a catalogue entry gets corrected by hand. Field ids (`customfield_10058` for
 Story Points, say) are **discovered** through `twg jira workitem field
 create-metadata`, never pasted into `rig.json` or this codebase from a one-off
-inspection — the KTLO ids the `rig-workflow-gates` context doc records are a fixture
-for that org's data root, not a shortcut for this one. A single-value field takes a scalar
+inspection — ids one org's context doc records are a fixture for that org's data root,
+not a shortcut for this one. A single-value field takes a scalar
 there, and a list only where Jira wants several: a one-item list reaches twg as a list.
 
 That holds for **custom** fields. `field create-metadata` turned out to return custom
@@ -137,7 +137,7 @@ prompt while rig itself stays single-shot (DESIGN.md decision 13).
   to a temp file. rig passes `--output-summary none` on every `-o json` call, so what it
   parses does not depend on who ran it (DESIGN.md decision 149). `twg api`, behind
   `projectComponents`, takes no `-o` and passes the REST answer through unwrapped.
-- Org resolution for a Jira fetch (`rig new --key KTLO-42`) is by project-prefix match
+- Org resolution for a Jira fetch (`rig new --key PROJ-42`) is by project-prefix match
   against `rig.json`'s configured orgs (`orgForJiraKey`); an unconfigured project is
   silently not fetched (the old piped-brief flow still works). Superseded by DESIGN.md
   decision 232: `orgForJiraKey` is gone, and a `PROJ-123` key is fetched and told in the
