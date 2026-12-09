@@ -90,6 +90,18 @@ test('a GitHub Issues ticket\'s repo is asked of GitHub, whatever host rig.json 
   assert.match(r.out, /ticket tickets\/planning#1/)
 })
 
+test('rig attach refuses an org on a host rig does not know before it cuts a worktree or records the repo', () => {
+  // A first attach leaves billing mirrored, so the second needs nothing of the host to cut.
+  assert.equal(rig(['new', 'mirrored-first', '--type', 'feat', '--no-ticket']).code, 0)
+  assert.equal(rig(['attach', 'billing', '--work', 'mirrored-first']).code, 0)
+  assert.equal(rig(['new', 'bad-host', '--type', 'feat', '--no-ticket']).code, 0)
+  const r = withHost({ acme: { kind: 'paper' } }, () => rig(['attach', 'billing', '--work', 'bad-host']))
+  assert.notEqual(r.code, 0)
+  assert.match(r.out, /host\.acme in rig\.json names "paper", which is not a host rig knows/)
+  assert.ok(!fs.existsSync(path.join(m.workRoot, 'bad-host', 'billing')), 'no worktree cut')
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataRoot, 'work', 'bad-host', 'work.json'), 'utf8')).repos, [])
+})
+
 test('a host kind rig does not know is refused at the first call that reaches the org\'s host', () => {
   const r = withHost({ acme: { kind: 'paper' } }, () => rig(['page', 'https://github.com/acme/billing/pull/1']))
   assert.notEqual(r.code, 0)

@@ -2847,6 +2847,9 @@ function attachRepo (cfg, work, repoName, { setup = false, byAgent = false } = {
       `Open a separate work there (\`rig new <id> --data ${elsewhere[0]}\`), or move this one.`)
   }
   const { org, repo, language } = resolveOrg(cfg, wanted)
+  // Asked before the cut: a host rig does not know would otherwise refuse only at the regenerate
+  // after the record is saved, leaving a worktree and a record behind.
+  hostFor(org, cfg)
   const dest = path.join(workDir(cfg, work.id), repo)
   const { base } = trees(cfg).cut({ org, repo, branch: work.branch, dest })
   prepareWorktree(cfg, org, repo, dest)
