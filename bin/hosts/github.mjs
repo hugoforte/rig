@@ -7,7 +7,9 @@
 // the registry (bin/hosts/index.mjs) asks every kind of host about a URL before any adapter is
 // made, and bin/release.mjs writes its changelog link with no adapter at all.
 
-import { GithubError } from '../github.mjs'
+// TrackerError and not the adapter's GithubError: importing bin/github.mjs here would load the
+// adapter, and child_process with it, into bin/release.mjs, which needs only changelogUrl.
+import { TrackerError } from '../errors.mjs'
 
 export const kind = 'github'
 
@@ -70,7 +72,7 @@ const word = (table, value) => (value === null || value === undefined ? null : t
 function prInWords (pr) {
   if (!pr) return pr
   const state = word(PR_STATE_WORDS, pr.state)
-  if (state === undefined) throw new GithubError(`GitHub answered a pull request state rig has no word for: ${pr.state} (PR #${pr.number})`)
+  if (state === undefined) throw new TrackerError(`GitHub answered a pull request state rig has no word for: ${pr.state} (PR #${pr.number})`)
   return { ...pr, state }
 }
 

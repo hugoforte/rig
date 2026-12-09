@@ -312,7 +312,25 @@ test('a host map names its problems beyond the listed orgs: a kind of its own, a
   ])
 })
 
-test('the core names no GitHub state: a pull request, its checks and its review reach it in rig words', () => {
+// Every module a module loads, by relative import, transitively: the files a command pays for.
+function loads (file, seen = new Set()) {
+  if (seen.has(file)) return seen
+  seen.add(file)
+  const source = fs.readFileSync(file, 'utf8')
+  for (const [, spec] of source.matchAll(/^\s*(?:import|export)\b[^'"]*?from\s+['"](\.{1,2}\/[^'"]+)['"]/gm)) {
+    loads(path.resolve(path.dirname(file), spec), seen)
+  }
+  return seen
+}
+
+test('the host modules load no host adapter, so bin/release.mjs writes its changelog link with no gh in the process', () => {
+  const adapter = path.join(ROOT, 'bin', 'github.mjs')
+  for (const from of ['release.mjs', path.join('hosts', 'index.mjs')]) {
+    assert.ok(!loads(path.join(ROOT, 'bin', from)).has(adapter), `bin/${from} loads bin/github.mjs`)
+  }
+})
+
+test('the core names no GitHub state:a pull request, its checks and its review reach it in rig words', () => {
   // Every word GitHub's PullRequestState, StatusState, CheckConclusionState,
   // PullRequestReviewDecision, PullRequestReviewState, MergeableState and MergeStateStatus say,
   // quoted however a comparison or a comment would quote it.
