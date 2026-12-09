@@ -73,7 +73,8 @@ const HEAVY = 3
 //                  show as one stack; empty where GitHub would not list its stacks
 //   reviews        one `{ repo, unresolved, checks }` per repo whose work-branch PR is open: how
 //                  many of its review threads are unresolved and its head commit's check rollup
-//                  (`passing`, `pending` or `failing`, rig's words, or null where none are set up); both
+//                  (`passing`, `pending` or `failing`, rig's words, or null where none are set up,
+//                  or where GitHub's word has no rig word, which `unread.checks` then names); both
 //                  null where GitHub would not say. A failing one also carries its `base` and
 //                  `behind`, how many commits the base has that the branch does not, read off
 //                  a fresh fetch; null where git could not count them
@@ -373,11 +374,15 @@ export function nextFor ({ work, repos = [], directionTodo = false, prUnwritten 
     if (unreported.length) {
       out.push(offer('reviewing', `${unreported.map(r => `${r.repo} (${reviewOf(r).checks})`).join(', ')}: the PR's checks have not all reported — it is handed over once they pass`))
     }
+    // Checks GitHub said in a word rig has none for: neither green nor failing, so said as such.
+    for (const r of openPrs.filter(r => reviewOf(r)?.unread?.checks)) {
+      out.push(offer('reviewing', `${r.repo}: GitHub says the PR's checks are ${reviewOf(r).unread.checks}, which rig does not understand — it is handed over once they pass`))
+    }
     // The design gate passed, with its review choice; every check green or none set up; nothing
     // local left, or that nobody could count, including on a landed stage; no stage still to
     // come, no PR body behind the record, and no sibling PR closed without merging, since the
     // work cannot land as a whole while one is.
-    const green = openPrs.every(r => [null, 'passing'].includes(reviewOf(r)?.checks ?? null))
+    const green = openPrs.every(r => [null, 'passing'].includes(reviewOf(r)?.checks ?? null) && !reviewOf(r)?.unread)
     const pending = dirty.length || unpushed.length || stranded.length || awaiting.length || prStale.length || (stack.length && nextStage(stack)) ||
       repos.some(r => !r.merged && (r.missing || r.unpushed === null || r.pr?.state === 'closed'))
     if (work.designedAt && resolved && !adversarial && green && !pending) {

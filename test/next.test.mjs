@@ -1123,6 +1123,12 @@ test('checks that have not reported are named, so the wait is never silent', () 
   }
 })
 
+test('checks in a word rig does not understand are said, and hold the hand-over', () => {
+  const out = nextFor({ ...reviewing({ adversarial: false }), reviews: [{ repo: 'a', unresolved: 0, checks: null, unread: { checks: 'SHELVED' } }] })
+  assert.match(says(out), /a: GitHub says the PR's checks are SHELVED, which rig does not understand — it is handed over once they pass/)
+  assert.doesNotMatch(says(out), /human reviewer/)
+})
+
 test('the hand-over waits for a worktree with commits on a stage that landed', () => {
   const out = nextFor({
     work: work({ repos: attached('a'), designedAt: AT, adversarial: false }),

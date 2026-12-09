@@ -4579,6 +4579,7 @@ cmds.next = ({ flags }) => {
       const { org, repo: name } = work.repos[i]
       const review = hostFor(org, cfg).prReview(org, name, r.pr.number)
       const checks = review?.checks ?? null
+      if (review?.unread?.checks) return [{ repo: r.repo, unresolved: review.unresolved ?? null, checks, unread: { checks: review.unread.checks } }]
       if (checks !== 'failing') return [{ repo: r.repo, unresolved: review?.unresolved ?? null, checks }]
       // Whether the base moved past the branch: `rig pr`'s base check (#208), asked here for a
       // failing PR only, since that is the one offer that turns on it. Against the PR's live
@@ -5674,6 +5675,9 @@ function heldIn (cfg, entry, number, workBranch) {
   return { ...held, problem }
 }
 
+// What each readiness field is, for a sentence naming a word rig could not read in it.
+const UNREAD_FIELDS = { checks: 'its checks are', decision: 'its review decision is', mergeable: 'whether it merges cleanly is' }
+
 // Why a stage PR is not one to merge, or null when it is. `ready` is `prReadiness`'s answer.
 // A rollup of null is a head with no checks set up, which the hand-over reads the same way.
 function unready (ready) {
@@ -5681,6 +5685,9 @@ function unready (ready) {
   // The head is what the merge is pinned to, so one not said is a merge nothing pins.
   if (!ready.head) return 'GitHub would not say which commit it is at'
   if (ready.draft) return 'it is a draft'
+  // A field GitHub said in a word rig has none for is one rig cannot vouch for, so it refuses.
+  const unread = Object.entries(ready.unread || {}).map(([field, said]) => `GitHub says ${UNREAD_FIELDS[field]} ${said}, which rig does not understand`)
+  if (unread.length) return unread.join('; ')
   if (ready.mergeable === 'conflicting') return 'it conflicts with the branch it merges into'
   if (ready.checks === 'failing') return 'its checks are failing'
   if (ready.checks && ready.checks !== 'passing') return 'its checks have not passed yet'

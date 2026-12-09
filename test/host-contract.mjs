@@ -16,7 +16,8 @@
 //                        rule and clean when left out). Every state is in the host's own words
 //   words                every word the host says, by what it describes (state, checks,
 //                        decision, mergeable), each to the rig word it means
-//   said(kind, word)     a host word that `words` maps to rig's `word`, for a seed
+//   said(kind, word)     a host word that `words` maps to rig's `word`, for a seed. `SHELVED`
+//                        is a word no host says, for the cases of a word rig cannot read
 //   site                 the repo's Pages site, as pagesSite answers it
 //   pageWritten(path)    what putPage last wrote at `path` on the repo, or undefined
 //   commit, noCommit     a sha the repo has, and one it does not
@@ -174,15 +175,21 @@ export function hostContract (name, setup) {
     assert.deepEqual([...new Set(Object.values(words.mergeable))].sort(), [...MERGEABLE].sort())
   })
 
-  test(`${name}: a state the host has no rig word for fails the lookup, and reads as not said where a lookup has no failure`, () => {
+  test(`${name}: a PR state the host has no rig word for fails the lookup`, () => {
     const { host, org, name: repo, seedPr } = setup()
-    const number = seedPr({ branch: 'feat/odd', base: 'main', head: 'abc123', unresolved: 0, state: 'SHELVED', checks: 'SHELVED' })
+    const number = seedPr({ branch: 'feat/odd', base: 'main', head: 'abc123', unresolved: 0, state: 'SHELVED' })
     assert.throws(() => host.prForBranch(org, repo, 'feat/odd'), err => err instanceof TrackerError && /SHELVED/.test(err.message))
     assert.throws(() => host.prByNumber(org, repo, number), TrackerError)
-    assert.equal(host.prReview(org, repo, number), null)
-    assert.equal(host.prReadiness(org, repo, number), null)
-    const conflicted = seedPr({ branch: 'feat/odd-merge', base: 'main', head: 'abc123', unresolved: 0, mergeable: 'SHELVED' })
-    assert.equal(host.prReadiness(org, repo, conflicted), null)
+  })
+
+  test(`${name}: a review or readiness field the host says in a word rig has none for is null, named in unread, and the rest is kept`, () => {
+    const { host, org, name: repo, seedPr, said } = setup()
+    const number = seedPr({ branch: 'feat/odd', base: 'main', head: 'abc123', unresolved: 2, checks: 'SHELVED' })
+    assert.deepEqual(host.prReview(org, repo, number), { unresolved: 2, checks: null, unread: { checks: 'SHELVED' } })
+    assert.deepEqual(host.prReadiness(org, repo, number), { draft: false, decision: null, requested: 0, mergeable: 'mergeable', head: 'abc123', checks: null, unread: { checks: 'SHELVED' } })
+    const odd = seedPr({ branch: 'feat/odd-merge', base: 'main', head: 'def456', unresolved: 0, checks: said('checks', 'passing'), decision: 'SHELVED', mergeable: 'SHELVED' })
+    assert.deepEqual(host.prReadiness(org, repo, odd), { draft: false, decision: null, requested: 0, mergeable: null, head: 'def456', checks: 'passing', unread: { decision: 'SHELVED', mergeable: 'SHELVED' } })
+    assert.deepEqual(host.prReview(org, repo, odd), { unresolved: 0, checks: 'passing' }, 'unread only where a word was not read')
   })
 
   test(`${name}: a host that will not answer throws a TrackerError, and never reads as not found`, () => {

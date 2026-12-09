@@ -76,22 +76,23 @@ function prInWords (pr) {
   return { ...pr, state }
 }
 
-// prReview and prReadiness answer null where GitHub would not say, and an answer rig cannot
-// read is one of those.
-function reviewInWords (review) {
-  if (!review) return review
-  const checks = word(CHECKS_WORDS, review.checks)
-  return checks === undefined ? null : { ...review, checks }
+// In prReview and prReadiness, a field GitHub says in a word rig has none for is null, and
+// `unread` names it with GitHub's word, so the core can say what it could not read. The rest
+// of the answer is kept: one odd word must not cost the unresolved threads or the head.
+function fieldsInWords (answer, tables) {
+  if (!answer) return answer
+  const out = { ...answer }
+  const unread = {}
+  for (const [field, table] of Object.entries(tables)) {
+    const said = word(table, answer[field])
+    if (said === undefined) unread[field] = answer[field]
+    out[field] = said ?? null
+  }
+  return Object.keys(unread).length ? { ...out, unread } : out
 }
 
-function readinessInWords (ready) {
-  if (!ready) return ready
-  const checks = word(CHECKS_WORDS, ready.checks)
-  const decision = word(DECISION_WORDS, ready.decision)
-  const mergeable = word(MERGEABLE_WORDS, ready.mergeable)
-  if ([checks, decision, mergeable].includes(undefined)) return null
-  return { ...ready, checks, decision, mergeable }
-}
+const reviewInWords = review => fieldsInWords(review, { checks: CHECKS_WORDS })
+const readinessInWords = ready => fieldsInWords(ready, { checks: CHECKS_WORDS, decision: DECISION_WORDS, mergeable: MERGEABLE_WORDS })
 
 const IN_WORDS = { prForBranch: prInWords, prByNumber: prInWords, prReview: reviewInWords, prReadiness: readinessInWords }
 

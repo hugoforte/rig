@@ -37,6 +37,8 @@ import * as github from './github.mjs'
 //                   review-required; null where no rule asks for one
 //   MERGEABLE       whether the PR merges into its base cleanly: mergeable, conflicting, or
 //                   unknown while the host is still working it out
+// A review or readiness field the host says in a word with no rig word is null, and the answer's
+// `unread` names the host's word by field: { checks: '…' }. It is absent when every word was read.
 export const PR_STATES = Object.freeze(['open', 'merged', 'closed'])
 export const CHECKS_STATES = Object.freeze(['passing', 'failing', 'pending'])
 export const DECISIONS = Object.freeze(['approved', 'changes-requested', 'review-required'])
