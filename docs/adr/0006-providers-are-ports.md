@@ -133,24 +133,36 @@ host built yet:
   `createPr`, `editPr`, `prReview`, `prReadiness`, `mergeQueue`, `mergePr`, `mergeStack`,
   `stacks`, `stackTool`, `linkStack`, `labels`, `pagesSite`, `putPage` and `commitExists`, which
   carry the adapter's contract unchanged. The registry's header is the list.
-- `bin/rig.mjs` reaches the host only through `hostFor(org)`, or `host()` for the data root's own
-  repo and for what belongs to no repo (whether `gh` is signed in). `rig.json` may name an org's
-  host as `host.<org>: { "kind": "github" }`, and an org it names none for is on GitHub. The data
-  root's host is always the default: rig.json is read out of the data root, so it cannot name
-  the host the data root is cloned from.
-- A `host.<org>` with no kind, or a kind rig does not know, is a problem `rig doctor` counts, and
-  a refusal naming rig.json at the first call that reaches that org's host.
+- `bin/rig.mjs` reaches the host only through `hostFor(org, config)`, or `host()` for the data
+  root's own repo (its visibility, its Pages site, the page written there, its clone and
+  creation) and for what belongs to this machine rather than to a repo (whether `gh` is signed
+  in, whether the stack tool is installed). `config` is the config of the data root that holds
+  the org, and the caller always gives it: a page of a colleague's PR reads the rig.json of the
+  root holding the PR's org, and `rig tidy` reads each work's own root, so neither needs a chosen
+  root nor reads the wrong one.
+- `rig.json` may name an org's host as `host.<org>: { "kind": "github" }`, the org's name read
+  without case, and an org it names none for is on GitHub. The data root's host is always the
+  default: rig.json is read out of the data root, so it cannot name the host the data root is
+  cloned from.
+- A `host.<org>` with no kind, or a kind rig does not know, and a `host` that is not a map, are
+  problems `rig doctor` counts and a refusal naming rig.json at the first call that reaches the
+  host. `rig pr` resolves every repo's host before it opens any PR. A `kind` at the top of the
+  map, and an entry for an org rig.json does not list, are doctor warnings.
 - `RIG_FAKE_REMOTES` stays a host-agnostic seam in `bin/worktrees.mjs`: a directory of bare
   repos stands in for every host's clone URL.
-- `test/host-contract.mjs` holds the cases every host passes (a repo and its visibility, a pull
-  request opened, found and edited, its readiness and checks, its merge, the labels), run over
-  the in-memory adapter and over `githubViaGh` fed canned `gh` answers. A test reads
-  `bin/rig.mjs` and fails on a `github()` call or a GitHub URL, written or matched.
+- `test/host-contract.mjs` holds the cases every host passes, one or more for every call the
+  core makes, and a host that will not answer throwing `TrackerError` rather than reading as not
+  found. It runs over the in-memory adapter and over `githubViaGh` fed canned `gh` answers. A
+  test registers a stub second kind for one org and shows that org's calls land on it, and a
+  test reads `bin/rig.mjs` and fails on a `github()` call or a GitHub URL, written or matched.
 
 **Consequences.**
 
-- Behavior and output are unchanged. Every message that says "GitHub" still does: those are
-  prose about the only host there is, not routing.
+- For a rig.json with no `host` key, behavior and output are unchanged but for one ordering:
+  `rig page <url>` of a PR outside any work finds the data root holding the PR's org before it
+  asks GitHub about the PR, so a URL whose org no root holds is refused with that sentence even
+  where GitHub would also have had no such PR. Every message that says "GitHub" still does:
+  those are prose about the only host there is, not routing.
 - `bin/release-gather.mjs` keeps its own `gh` adapter. It runs in rig's release workflow, for
   rig's own repository on GitHub, outside any data root, and `pullsForCommit` is the one call it
   makes; it is not a call the core makes, so it is not on the port.
