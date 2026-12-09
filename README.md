@@ -213,13 +213,13 @@ rig init --tracker your-org=github:your-org/planning     # or your-org=jira:PROJ
 
 A ticket is told in the tracker its org keeps, never the one its key looks like: `ABC-123` is a Jira key and a Linear key alike. A key whose prefix an org claims (a Jira `project`, a Linear `team`) goes to that org's tracker; any other `ABC-123` key goes to the one kind of tracker the work's orgs keep; an `owner/repo#7` key is always GitHub's. An org whose tracker is `none` has its tickets passed over at `rig close` in one line, and nothing is sent.
 
-rig comments on a ticket and leaves its state alone, unless the org asks it to move tickets. A Jira or Linear org opts in with `transitions` in its `rig.json` tracker entry, mapping rig's moments to its own state names: `started` when `rig new` binds a ticket, `prOpened` when `rig pr` opens a pull request, `landed` when `rig close` finds every PR merged (not an abandoned close, nor one forced past an unmerged PR). A value is a state, or a list of states walked in order where the workflow has no direct step:
+rig comments on a ticket and leaves its state alone, unless the org asks it to move tickets. A Jira or Linear org opts in with `transitions` in its `rig.json` tracker entry, mapping rig's moments to its own state names: `started` when `rig new` or `rig ticket` binds a ticket, `prOpened` when `rig pr` opens a pull request, `landed` when `rig close` finds every PR merged (not an abandoned close, nor one forced past an unmerged PR). A value is a state, or a list of states walked in order where the workflow has no direct step:
 
 ```json
 "transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }
 ```
 
-rig finds each step by the state's name among those the tracker offers, stores no ids, and says what moved (`moved PROJ-1: To Do -> In Progress`). A ticket another open work carries is not moved, a move that fails is a warning and the command goes on, and `--dry-run` lists the moves it would make. Leave `landed` out where the tracker's own automation closes tickets on merge. See [ADR 0007](docs/adr/0007-opt-in-ticket-transitions.md).
+rig finds each step by the next state's name among those the tracker offers, stores no ids, and says what moved (`moved PROJ-1: To Do -> In Progress`). It moves forward only: a ticket someone already took further is left where it is. A ticket another open work carries is not moved, a move that fails is a warning and the command goes on, and `--dry-run` lists the moves it would make. Where rig did not move a ticket at the close, its comment's last line says why, or when rig does move that org's tickets. A map with a problem never blocks a ticket: `rig doctor` warns with it. Leave `landed` out where the tracker's own automation closes tickets on merge. See [ADR 0007](docs/adr/0007-opt-in-ticket-transitions.md).
 
 ### Joining a team
 

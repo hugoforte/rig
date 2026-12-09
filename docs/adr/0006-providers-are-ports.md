@@ -8,7 +8,7 @@ be able to choose the Jira adapter in a later stage. Follows the architecture re
 [docs/architecture/review.md](../architecture/review.md), suggestions 1 and 3.
 
 Amended 2026-12-09 by [ADR 0007](0007-opt-in-ticket-transitions.md): `can.transition` is true for
-Jira and Linear, and their providers implement `transition(key, path, route)`. "`transition` is
+Jira and Linear, and their providers implement `transition(key, moment, route)`. "`transition` is
 false for every tracker today" below describes the port before that ADR.
 
 ## Context

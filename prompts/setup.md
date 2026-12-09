@@ -57,7 +57,9 @@ For a Jira or Linear org, also ask whether rig should move its tickets (ADR 0007
 it unset unless the user wants it: with no map, rig only comments. If yes, ask for the org's own
 state names at each of rig's moments it wants, and write them as `transitions` in the org's
 tracker entry: `started` (a work binds the ticket), `prOpened` (the work's PR opens), `landed`
-(every PR merged at `rig close`). A value is one state, or a list for a workflow that needs hops:
+(every PR merged at `rig close`). rig moves a ticket forward only, so list the states in the
+order a ticket passes them. A value is one state, or a list for a workflow that needs hops, each
+state named once:
 `"transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }`.
 Leave `landed` out where the tracker's own automation already moves a ticket on merge. `rig doctor`
 then shows the map under the org's tracker line.

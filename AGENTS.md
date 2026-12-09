@@ -76,13 +76,18 @@ lands is the last open one carrying it. Jira and Linear tickets move only where 
 (`docs/adr/0007-opt-in-ticket-transitions.md`): `tracker.<org>.transitions` in rig.json maps
 rig's moments to the org's own states, each a state name or a path of them for a workflow that
 needs hops, as in `{ "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }`.
-`started` moves the ticket when `rig new` binds it (`--key` or `--ticket`), `prOpened` when `rig pr`
-opens the work's PR, and `landed` when `rig close` finds every PR merged (not an abandon, not a
-close forced past an unmerged PR). rig finds each transition by the state's name among those the
-tracker offers, says what moved (`moved PROJ-1: To Do -> In Progress`), never moves a ticket another
-open work carries, and warns rather than stops when a move fails. `rig close --dry-run` and
-`rig new --ticket --dry-run` list the moves. With no map, moving the ticket stays with you; never
-add a map to rig.json on your own, since it writes into a shared tracker: propose it to the user.
+`started` moves the ticket when `rig new` binds it (`--key` or `--ticket`) or `rig ticket <key>`
+binds it later, `prOpened` when `rig pr` opens the work's PR, and `landed` when `rig close` finds
+every PR merged (not an abandon, not a close forced past an unmerged PR). A work recorded with
+`--no-ticket` moves nothing, even when its id holds a key. rig moves forward only: a ticket
+someone already took further (In Review when `started` maps In Progress) is left there, with
+`PROJ-1 is past In Progress (In Review), not moved`. It takes each step by the next state's name
+among those the tracker offers, never skipping a state the map names, says what moved
+(`moved PROJ-1: To Do -> In Progress`), never moves a ticket another open work carries, and warns
+rather than stops when a move fails. `rig close --dry-run` and `rig new --ticket --dry-run` list the
+moves. A map with a problem never blocks a ticket: doctor warns with it and the move is skipped.
+With no map, moving the ticket stays with you; never add a map to rig.json on your own, since it
+writes into a shared tracker: propose it to the user.
 
 **The org's tracker says where a ticket is told, never the key's shape.** `rig.json` gives each
 org a tracker: `github` (`repo`), `jira` (`project`, reached through `twg`, or through Jira
@@ -1043,12 +1048,16 @@ close the ticket by hand then. `rig pr` leaves the `Fixes` line out for such a t
 it on the `Tickets:` line instead, since GitHub would close it at the merge (decision 234).
 
 **A Jira or Linear ticket moves at the close only where its org maps `landed`** (ADR 0007). When
-every PR merged, `rig close` comments, then walks the ticket along the `landed` path and prints
-`moved PROJ-1: In Review -> Done`; the comment then leaves off its "move it yourself" line. An
-abandon, or a close forced past an unmerged PR, moves nothing. A ticket another open work carries
-is not moved (`not moving PROJ-1: work-b still carries it`), by the same rule as above. A move the
-tracker refuses is a warning naming where the ticket is and the states it could reach; the close
-carries on. `rig close --dry-run` lists `move PROJ-1 to Done` under the comment.
+every PR merged, `rig close` first walks the ticket along the `landed` path and prints
+`moved PROJ-1: In Review -> Done`, then comments; a ticket that moved, or was already there, gets
+no "move it yourself" line. An abandon, or a close forced past an unmerged PR, moves nothing. A
+ticket another open work carries is not moved (`not moving PROJ-1: work-b still carries it`), by
+the same rule as above. A move the tracker refuses is a warning naming where the ticket is and the
+states it could reach; the close carries on. Whenever rig did not move the ticket, the comment's
+last line says why: it could not, the ticket was past the path, another work carries it, or the
+org maps no `landed` (`rig moves this ticket only when a work starts on it: move it yourself.`).
+`rig close --dry-run` lists `move PROJ-1 to Done` under the comment. A slice's own ticket moves at
+the close too, once its slice and the work have landed; `rig reopen` moves nothing.
 
 **A close ends the conversation; it does not start another.** When the user asks to close a
 work, run `rig close`, report what it did, and stop. Offer no lesson review, outcome, user-docs

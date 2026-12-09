@@ -35,9 +35,24 @@ ordered list of state names (a path, for a workflow that needs hops):
 
 The moments are rig's own:
 
-- `started`: `rig new` binds a ticket to a work (`--key` or `--ticket`).
+- `started`: `rig new` binds a ticket to a work (`--key` or `--ticket`), or `rig ticket <key>`
+  binds one later.
 - `prOpened`: `rig pr` opens the work's pull request (the first open, not a refresh).
-- `landed`: `rig close` finds every pull request of the work merged.
+- `landed`: `rig close` finds every pull request of the work merged, not on `--abandoned` and not
+  on a close forced past an unmerged one.
+
+These are the work's own tickets' moments. A ticket only a stage carries is moved at `landed`
+alone, by the close's stage write-back, once its slice and the work have landed. A work that
+declined a ticket (`--no-ticket`) moves none, even where its id holds a key.
+
+**Forward only.** The moments are ordered, `started` before `prOpened` before `landed`, and rig
+never moves a ticket back. A ticket in a state the path of the same or a later moment names, at
+or past the target, is left where it is with one line (`PROJ-1 is past In Progress (In Review),
+not moved`): a person or the tracker's automation took it there. So is a ticket in a state no
+path names, unless that state is a starting one (Jira's "new" category; Linear's triage, backlog
+or unstarted types), which walks the whole path. From a state on the path, each step is to the
+next named state, which the tracker must offer: rig never jumps past a state the org named. A
+path that names a state twice is a config problem.
 
 **The workflow stays the org's.** rig holds no workflow of its own. The org writes the state
 names, and rig finds the transition to each state by its name among the transitions the tracker
@@ -55,19 +70,26 @@ carries it. The move is skipped with one line naming the other work.
 
 **A move is a write-back, not a gate.** A transition that fails is a warning, as a failed
 comment is: the command carries on, and what rig did not move is said. A dry run lists each
-move it would make beside the comment it would post, and moves nothing.
+move it would make beside the comment it would post, and moves nothing. At the close the move is
+made before the comment, so the comment's last line says what happened: none where the ticket
+moved or was already there; otherwise that rig could not move it, left it where it was, or did not
+move it because another work carries it; and where no move was due, when rig does move this
+org's tickets (`rig moves this ticket only when the work lands: move it yourself.`). An org that
+maps nothing keeps `rig does not move this ticket: move it yourself.`
 
 **The provider says whether it can.** `can.transition` is true for Jira, through either way in,
 and for Linear, whose issues have no transition graph and so take the path's last state
 directly. GitHub Issues has no states beyond open and closed, which rig already handles, so a
-`transitions` map on a GitHub or `none` org is a config problem.
+`transitions` map on a GitHub or `none` org is a config problem. A map's problems never block a
+create, a fetch or a comment: doctor warns with them, and a move they touch is skipped with a
+warning.
 
 ## Consequences
 
 - The manual "move the ticket" step leaves the agent's checklist for every org that maps it,
   and workflow names move out of work notes into the one config the org already owns.
-- The close footer that tells the reader to move the ticket remains for an org that maps no
-  `landed`, and goes where rig moved it.
+- The close footer that tells the reader to move the ticket remains wherever rig did not move it
+  at that write, and says why; it goes where rig moved it.
 - A workflow change in the tracker shows up as a warning naming the offered states at the next
   move, never as a silently wrong move.
 - rig now writes ticket status, an outward write into a shared system. The opt-in, the dry run
