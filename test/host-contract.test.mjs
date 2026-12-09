@@ -312,6 +312,14 @@ test('a host map names its problems beyond the listed orgs: a kind of its own, a
   ])
 })
 
+// The contract reads its cases off these maps, so a wrong entry would pass it: each is pinned here.
+test('GitHub\'s words map to rig\'s as written down, word for word', () => {
+  assert.deepEqual(PR_STATE_WORDS, { OPEN: 'open', MERGED: 'merged', CLOSED: 'closed' })
+  assert.deepEqual(CHECKS_WORDS, { SUCCESS: 'passing', FAILURE: 'failing', ERROR: 'failing', PENDING: 'pending', EXPECTED: 'pending' })
+  assert.deepEqual(DECISION_WORDS, { APPROVED: 'approved', CHANGES_REQUESTED: 'changes-requested', REVIEW_REQUIRED: 'review-required' })
+  assert.deepEqual(MERGEABLE_WORDS, { MERGEABLE: 'mergeable', CONFLICTING: 'conflicting', UNKNOWN: 'unknown' })
+})
+
 // Every module a module loads, by relative import, transitively: the files a command pays for.
 function loads (file, seen = new Set()) {
   if (seen.has(file)) return seen
