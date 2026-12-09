@@ -7,7 +7,7 @@
 // workspace's readers may have no access to the data root either.
 import { RigError, TrackerError } from '../errors.mjs'
 import { isProjectKey } from './keys.mjs'
-import { planTransition, transitionPath, transitionProblems } from './transitions.mjs'
+import { planTransition, transitionPath } from './transitions.mjs'
 
 // The state types Linear gives an issue nobody has started on.
 const INITIAL_TYPES = ['triage', 'backlog', 'unstarted']
@@ -29,16 +29,16 @@ export function make ({ adapter } = {}) {
     kind,
     label: 'Linear',
     can: { fetch: true, create: true, comment: true, close: false, transition: true, fields: false, parent: false },
-    // Said where rig moves the issue nowhere at the close: an org that maps no `landed`.
+    // The comment's last line for an org that maps no transitions; `noun` is what the lines rig
+    // writes on an issue call it.
     footer: 'rig does not move this issue: move it yourself.',
+    noun: 'issue',
     flagUsage: 'org=linear[:TEAM]',
     parseFlag (org, arg) {
       if (arg !== undefined && !/^[A-Z][A-Z0-9]+$/.test(arg)) throw new RigError(`--tracker: ${org}=linear takes :TEAMKEY (upper case, as in issue keys)`)
       return { kind, ...(arg ? { team: arg } : {}) }
     },
     configProblems (config, org, { create = false } = {}) {
-      const moves = transitionProblems(config, org, { can: true, label: 'Linear' })
-      if (moves.length) return moves
       return create && !config.team
         ? [`tracker for ${org} is Linear but has no "team" in rig.json: the team's key, the prefix of its issue keys (ABC in ABC-123)`]
         : []

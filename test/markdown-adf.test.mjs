@@ -35,7 +35,7 @@ test('markdownToAdf: a close comment with its list of PR links and the footer', 
     '- billing: https://github.com/acme/billing/pull/7',
     '- web: https://github.com/acme/web/pull/9', '',
     'Context doc: work/x/context.md in the rig data root', '',
-    'rig does not transition Jira tickets: move this one yourself.',
+    'rig moves this ticket only when a work starts on it: move it yourself.',
   ].join('\n')
   assert.deepEqual(markdownToAdf(body), doc(
     p(code('rig close'), t(' ran. Every attached PR is merged.')),
@@ -44,7 +44,7 @@ test('markdownToAdf: a close comment with its list of PR links and the footer', 
       li(p(t('web: '), link('https://github.com/acme/web/pull/9'))),
     ),
     p(t('Context doc: work/x/context.md in the rig data root')),
-    p(t('rig does not transition Jira tickets: move this one yourself.')),
+    p(t('rig moves this ticket only when a work starts on it: move it yourself.')),
   ))
 })
 

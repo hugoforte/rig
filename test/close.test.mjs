@@ -558,7 +558,7 @@ test('a record that will not read keeps the ticket open, and the close says whic
 
   assert.equal(r.code, 0, r.out)
   const out = strip(r.out)
-  assert.match(out, /1 work record could not be read, so whether it carries this work's GitHub tickets is unknown, and those stay open: mangled \(/)
+  assert.match(out, /1 work record could not be read, so whether it carries this work's tickets is unknown, and its GitHub tickets stay open and none is moved: mangled \(/)
   assert.equal(out.match(/could not be read/g).length, 1, out)
   assert.ok(out.includes('left acme/billing#96 open: could not tell whether mangled carries it'), out)
   assert.equal(issueNumbered(96).state, 'OPEN')

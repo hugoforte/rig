@@ -8,6 +8,8 @@
 //   kind, label          its name in rig.json, and in what rig says
 //   can                  { fetch, create, comment, close, transition, fields, parent }
 //   footer               optional: where it comments and does not close, the line a comment ends with
+//                        for an org that maps no transitions
+//   noun                 optional, beside `footer`: what the lines rig writes on a ticket call it
 //   sameKey(a, b)        optional: whether two keys it owns name one ticket, where that is not `===`
 //   flagUsage, parseFlag(org, arg, via)   its part of `rig init --tracker org=<kind>[+via][:arg]`
 //   configProblems(config, org, { create })   what `tracker.<org>` lacks, as sentences
@@ -27,8 +29,8 @@
 //                        (transitions.mjs, ADR 0007), and answers { from, to, hops, stays },
 //                        `stays` the line where it was past the path and left alone; a state
 //                        it cannot reach is a TrackerError naming where the ticket is
-//   configProblems also says what `transitions` gets wrong, and refuses it outright where the
-//   tracker cannot transition, so a map is never silently ignored
+//   A map's problems are `transitionProblems`' to say, for doctor and before each move, and
+//   never block a create, a fetch or a comment.
 //   vias                 optional: the ways in an org may choose with `tracker.<org>.via`, the
 //                        first the default; `--tracker org=<kind>+<via>:arg` picks one
 //   via(config)          optional: the tool or API an org's config reaches it through, for
@@ -43,7 +45,7 @@ import * as jira from './jira.mjs'
 import * as linear from './linear.mjs'
 import * as none from './none.mjs'
 
-export { transitionPath, describeTransitions, transitionProblems, MOMENTS } from './transitions.mjs'
+export { transitionPath, describeTransitions, transitionProblems, movesWhen, MOMENTS } from './transitions.mjs'
 
 const MODULES = [github, jira, linear, none]
 

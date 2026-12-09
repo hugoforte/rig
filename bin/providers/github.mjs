@@ -4,7 +4,6 @@
 // §7.1): a created issue carries the brief's first paragraph, not the whole brief.
 import { RigError } from '../errors.mjs'
 import { isGithubKey } from './keys.mjs'
-import { transitionProblems } from './transitions.mjs'
 
 export const kind = 'github'
 
@@ -34,10 +33,7 @@ export function make ({ adapter } = {}) {
       if (!/^[\w.-]+\/[\w.-]+$/.test(arg || '')) throw new RigError(`--tracker: ${org}=github needs :owner/repo`)
       return { kind, repo: arg }
     },
-    configProblems: (config, org) => [
-      ...transitionProblems(config, org, { can: false, label: 'GitHub' }),
-      ...(config.repo ? [] : [`tracker for ${org} is GitHub but has no "repo" (owner/name) in rig.json`]),
-    ],
+    configProblems: (config, org) => (config.repo ? [] : [`tracker for ${org} is GitHub but has no "repo" (owner/name) in rig.json`]),
     claims: () => null,
     owns: isGithubKey,
     placeOf: key => (isGithubKey(key) ? repoOf(key).repo : null),

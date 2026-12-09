@@ -68,7 +68,10 @@ export function trackerContract (name, setup) {
     for (const member of ['create', 'prepareCreate', 'previewCreate']) {
       assert.equal(typeof provider[member] === 'function', provider.can.create, `${member} is there exactly when can.create`)
     }
-    if (provider.can.comment && !provider.can.close) assert.ok(provider.footer, 'a tracker rig comments in and does not close says so in a footer')
+    if (provider.can.comment && !provider.can.close) {
+      assert.ok(provider.footer, 'a tracker rig comments in and does not close says so in a footer')
+      assert.ok(provider.noun, 'and names its tickets for the footers rig writes')
+    }
   })
 
   test(`${name}: check answers data, the same answer each time it is asked`, t => {
@@ -191,17 +194,10 @@ export function trackerContract (name, setup) {
     assert.equal(read(key).status, 'To Do')
   })
 
-  test(`${name}: a transitions map is checked, and refused where the tracker cannot transition`, () => {
+  test(`${name}: a transitions map never blocks a create, a fetch or a comment`, () => {
     const { provider, config } = setup()
-    const mapped = { ...config, transitions: { started: 'In Progress', landed: ['In Review', 'Done'] } }
-    if (provider.can.transition) {
-      assert.deepEqual(provider.configProblems(mapped, 'acme'), [])
-      assert.match(provider.configProblems({ ...config, transitions: { shipped: 'Done' } }, 'acme')[0], /transitions\.shipped in rig\.json, which is not a moment rig knows: started, prOpened, landed/)
-      assert.match(provider.configProblems({ ...config, transitions: { landed: [] } }, 'acme')[0], /transitions\.landed in rig\.json that is not a state name or a list of them/)
-      assert.match(provider.configProblems({ ...config, transitions: { landed: 7 } }, 'acme')[0], /transitions\.landed/)
-      assert.match(provider.configProblems({ ...config, transitions: 'Done' }, 'acme')[0], /"transitions" in rig\.json that is not an object/)
-    } else {
-      assert.match(provider.configProblems(mapped, 'acme')[0], new RegExp(`tracker for acme is ${provider.label}, and rig moves no ${provider.label} ticket: remove "transitions" from rig\\.json`))
+    for (const transitions of [{ started: 'In Progress' }, { shipped: 'Done' }, { landed: [] }, 'Done']) {
+      assert.deepEqual(provider.configProblems({ ...config, transitions }, 'acme', { create: true }), provider.configProblems(config, 'acme', { create: true }))
     }
   })
 

@@ -10,7 +10,7 @@ import { RigError, TrackerError } from '../errors.mjs'
 import { fieldValue } from '../jira.mjs'
 import { isJiraSite } from '../jira-rest.mjs'
 import { isProjectKey } from './keys.mjs'
-import { transitionProblems, walkTransitions } from './transitions.mjs'
+import { walkTransitions } from './transitions.mjs'
 
 export const kind = 'jira'
 
@@ -186,8 +186,10 @@ export function make ({ adapter = {} } = {}) {
     kind,
     label: 'Jira',
     can: { fetch: true, create: true, comment: true, close: false, transition: true, fields: true, parent: true },
-    // Said where rig moves the ticket nowhere at the close: an org that maps no `landed`.
+    // The comment's last line for an org that maps no transitions; `noun` is what the lines rig
+    // writes on a ticket call it.
     footer: 'rig does not move this ticket: move it yourself.',
+    noun: 'ticket',
     flagUsage: 'org=jira[+twg|+rest]:KEY[@site]',
     vias: VIAS,
     // `variant` is the `+twg` or `+rest` the flag gave, written as `via`; with none, `via` is left
@@ -206,8 +208,6 @@ export function make ({ adapter = {} } = {}) {
     configProblems (config, org, { create = false, fields: overrides = [] } = {}) {
       const via = viaProblems(config, org)
       if (via.length) return via
-      const moves = transitionProblems(config, org, { can: true, label: 'Jira' })
-      if (moves.length) return moves
       if (!create) return config.project ? [] : [`tracker for ${org} is Jira but has no "project" in rig.json`]
       if (!config.project || !config.type) return [`tracker for ${org} is Jira but is missing "project" or "type" in rig.json`]
       // A site this machine will not send its token to is known without asking Jira.

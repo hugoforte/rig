@@ -65,11 +65,13 @@ function trackerFindings (o, counted) {
   const p = o.provider
   if (o.unknownKind) return [warn(`${o.org}: tracker kind "${o.unknownKind}" is not one rig knows: set its tracker in rig.json (\`rig prompt setup\`)`)]
   if (!p) {
+    // A map on an org with no tracker moves nothing, and says so.
+    const mapped = (o.mapProblems || []).map(problem => warn(`${o.org}: ${problem}`))
     const u = o.untracked
     if (u?.count) {
-      return [warn(`${o.org}: tracker is none, but ${u.count} work${u.count === 1 ? '' : 's'} carr${u.count === 1 ? 'ies' : 'y'} keys like ${u.example}: set its tracker in rig.json (\`rig prompt setup\`)`, { counts: false })]
+      return [...mapped, warn(`${o.org}: tracker is none, but ${u.count} work${u.count === 1 ? '' : 's'} carr${u.count === 1 ? 'ies' : 'y'} keys like ${u.example}: set its tracker in rig.json (\`rig prompt setup\`)`, { counts: false })]
     }
-    return [note(`${o.org}: no tracker, so \`rig new --ticket\` is unavailable (rig.json)`)]
+    return [note(`${o.org}: no tracker, so \`rig new --ticket\` is unavailable (rig.json)`), ...mapped]
   }
   const place = [t.repo, t.project, t.team].filter(Boolean).join(' ')
   const out = [note(`${o.org}: tracker ${p.label}${place ? ` ${place}` : ''}${p.via ? ` via ${p.via}` : ''}, can: ${p.can.join(', ') || 'nothing'}`)]
@@ -237,7 +239,9 @@ function rootFindings (root, counted = new Set()) {
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
 //                     `orgs` is [{ org, identity: { email, source }, tracker, provider,
-//                     untracked, unknownKind }]: `unknownKind` the kind rig.json names when
+//                     untracked, unknownKind, mapProblems }]: `mapProblems` what is wrong
+//                     with a `transitions` map on an org with no tracker, as sentences;
+//                     `unknownKind` the kind rig.json names when
 //                     no provider has it, else null; `provider` { label, via, can, check,
 //                     transitions, transitionProblems } for a tracker rig
 //                     knows, `can` the names of what it can do and `check` its provider's
