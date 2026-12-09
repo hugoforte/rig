@@ -126,6 +126,12 @@ test('an org whose tracker is none closes a work with an ABC-123 ticket in one q
   assert.deepEqual(linear().issues['ABC-1'].comments, [])
 })
 
+test('doctor tells an org whose tracker is none, while its recent works carry keys, to set one', () => {
+  const r = install.rig(['doctor'])
+  assert.match(r.out, /! acme: tracker is none, but 1 work carries keys like ABC-1: set its tracker in rig\.json \(`rig prompt setup`\)/)
+  assert.doesNotMatch(r.out, /acme: no tracker/)
+})
+
 test('an org tracking in Linear is told on close, through Linear, whatever the key looks like', () => {
   setTracker({ kind: 'linear' })
   let r = install.rig(['new', 'lin', '--key', 'XYZ-7', '--title', 'Linear work'])
@@ -182,8 +188,10 @@ test('doctor names a missing Linear API key when an org tracks in Linear', () =>
   setLinear({ ...state, present: false })
   const r = install.rig(['doctor'])
   setLinear(state)
-  assert.match(r.out, /Linear API key — Linear ticket creation, fetch and write-back will not work/)
-  assert.doesNotMatch(r.out, /twg present/, 'no org tracks in Jira, so twg is not asked about')
+  assert.match(r.out, /acme: tracker Linear ABC via the Linear API, can: fetch, create, comment/)
+  assert.match(r.out, /! acme: no Linear API key: set LINEAR_API_KEY, or name a dotenv file holding LINEAR_API_KEY=… in rig\.local\.json's linear\.keyFile \(a secrets tool on this machine may place that file for you\)/)
+  assert.doesNotMatch(r.out, /twg/, 'no org tracks in Jira, so twg is not asked about')
+  assert.doesNotMatch(r.out, /tracker is none/, 'an org with a tracker is not told to set one')
 })
 
 // The real Linear adapter, for what is asked of the key before any request: no test sends one.
@@ -272,7 +280,24 @@ test('doctor names the key file that is missing, rather than asking for one', ()
   fs.writeFileSync(machineFile, JSON.stringify({ ...local, linear: { keyFile: missing } }, null, 2))
   try {
     const r = install.rig(['doctor'], { env: realLinear() })
-    assert.ok(r.out.includes(`Linear API key — rig.local.json's linear.keyFile names ${missing}, which does not exist`), r.out)
+    assert.ok(r.out.includes(`acme: rig.local.json's linear.keyFile names ${missing}, which does not exist: place the file with this machine's secrets tool`), r.out)
+  } finally {
+    fs.writeFileSync(machineFile, JSON.stringify(local, null, 2))
+  }
+})
+
+test('doctor finds a Linear key placed through linear.keyFile, and never prints it', () => {
+  setTracker({ kind: 'linear', team: 'ABC' })
+  const keyFile = path.join(install.tmp, 'placed', '.secrets.env')
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true })
+  fs.writeFileSync(keyFile, 'LINEAR_API_KEY=lin_api_placed_not_a_real_key\n')
+  const machineFile = path.join(install.install, 'rig.local.json')
+  const local = readJson(machineFile)
+  fs.writeFileSync(machineFile, JSON.stringify({ ...local, linear: { keyFile } }, null, 2))
+  try {
+    const r = install.rig(['doctor'], { env: realLinear() })
+    assert.match(r.out, /✓ acme: Linear API key placed/)
+    assert.doesNotMatch(r.out, /lin_api_placed/)
   } finally {
     fs.writeFileSync(machineFile, JSON.stringify(local, null, 2))
   }
@@ -287,6 +312,25 @@ test('doctor still reports on a machine with two data roots and none current, on
   const r = install.rig(['doctor'], { env: realLinear({ RIG_LOCAL_CONFIG: machine }) })
   assert.match(r.out, /none is current/)
   assert.match(r.out, /Linear API key/, 'the report goes on past the selection it cannot make')
+})
+
+test('doctor says twg is missing when an org tracks in Jira, and how to fix it', () => {
+  setTracker({ kind: 'jira', project: 'ABC' })
+  const r = install.rig(['doctor'])
+  assert.match(r.out, /acme: tracker Jira ABC via twg, can: fetch, create, comment/)
+  assert.match(r.out, /! acme: twg not found on PATH: install twg: Jira ticket creation, fetch and write-back need it/)
+})
+
+test('doctor says a twg older than 1.3 needs updating', () => {
+  setTracker({ kind: 'jira', project: 'ABC' })
+  const was = fs.readFileSync(install.twgStateFile, 'utf8')
+  fs.writeFileSync(install.twgStateFile, JSON.stringify({ ...JSON.parse(was), present: true, version: 'twg version 1.1.0' }))
+  try {
+    const r = install.rig(['doctor'])
+    assert.match(r.out, /! acme: twg 1\.1\.0 is older than 1\.3: update twg to 1\.3 or later/)
+  } finally {
+    fs.writeFileSync(install.twgStateFile, was)
+  }
 })
 
 test('an org tracking in Jira, with twg missing, says plainly that twg is what is missing', () => {

@@ -10,6 +10,7 @@ export const kind = 'linear'
 
 // `adapter` is a getter, so the API key is only read for a ticket some command actually reads or writes.
 export function make ({ adapter } = {}) {
+  let checked
   const draft = ({ config, summary, brief, ticketBody }) =>
     ({ team: config.team, title: summary, description: ticketBody(brief.trim() || summary, { link: true }) })
   const prepareCreate = input => {
@@ -50,14 +51,21 @@ export function make ({ adapter } = {}) {
     create: input => prepareCreate(input).send(),
     fetch: key => adapter().getIssue(key),
     comment: (key, body) => adapter().commentIssue(key, body),
-    // Whether a Linear call would have a key, and why not: a key file the machine file names
-    // and rig cannot read is a problem to say, not a crash.
-    check () {
-      try { return { present: adapter().present() } } catch (e) {
-        if (e instanceof TrackerError) return { present: false, problem: e.message }
-        throw e
-      }
-    },
-    checkLine: ({ problem } = {}) => `${problem || 'no Linear API key'}: Linear ticket creation, fetch and write-back need one (LINEAR_API_KEY, or rig.local.json's linear.keyFile)`,
+    via: 'the Linear API',
+    check: () => (checked ??= checkKey(adapter)),
+  }
+}
+
+// Whether a Linear call would have a key, and why not: a key file the machine file names and rig
+// cannot read is a problem to say, not a crash. The key itself is never in what this answers.
+const PLACE = 'set LINEAR_API_KEY, or name a dotenv file holding LINEAR_API_KEY=… in rig.local.json\'s linear.keyFile (a secrets tool on this machine may place that file for you)'
+function checkKey (adapter) {
+  try {
+    return adapter().present()
+      ? { ok: true, tool: 'Linear API key', line: 'Linear API key placed' }
+      : { ok: false, tool: 'Linear API key', line: 'no Linear API key', fix: `${PLACE}: Linear ticket creation, fetch and write-back need one` }
+  } catch (e) {
+    if (!(e instanceof TrackerError)) throw e
+    return { ok: false, tool: 'Linear API key', line: e.message, fix: 'place the file with this machine\'s secrets tool, or point linear.keyFile in rig.local.json at where it is' }
   }
 }

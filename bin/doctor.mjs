@@ -51,9 +51,26 @@ const check = (label, good, detail = {}) =>
     ? ok(label, detail.ok)
     : warn(`${label}${detail.bad ? ` — ${detail.bad}` : ''}`, { counts: detail.counts ?? true })
 
-const trackerLabel = t => t?.kind
-  ? `${t.kind}${t.repo ? ' ' + t.repo : ''}${t.project ? ' ' + t.project : ''}${t.team ? ' ' + t.team : ''}`
-  : 'none — `rig new --ticket` unavailable (rig.json)'
+// What an org's tracker is, what rig can do in it, and whether the tool or key rig reaches it
+// through is here. An org with no tracker says so, and warns when its works carry keys anyway:
+// those keys are told nowhere, and the tracker is what rig.json forgot.
+function trackerFindings (o) {
+  const t = o.tracker
+  const p = o.provider
+  if (!p) {
+    if (t?.kind && t.kind !== 'none') return [warn(`${o.org}: tracker kind "${t.kind}" is not one rig knows: set its tracker in rig.json (\`rig prompt setup\`)`)]
+    const u = o.untracked
+    if (u?.count) {
+      return [warn(`${o.org}: tracker is none, but ${u.count} work${u.count === 1 ? '' : 's'} carr${u.count === 1 ? 'ies' : 'y'} keys like ${u.example}: set its tracker in rig.json (\`rig prompt setup\`)`, { counts: false })]
+    }
+    return [note(`${o.org}: no tracker, so \`rig new --ticket\` is unavailable (rig.json)`)]
+  }
+  const place = [t.repo, t.project, t.team].filter(Boolean).join(' ')
+  const out = [note(`${o.org}: tracker ${p.label}${place ? ` ${place}` : ''}${p.via ? ` via ${p.via}` : ''}, can: ${p.can.join(', ') || 'nothing'}`)]
+  const c = p.check
+  if (c) out.push(c.ok ? ok(`${o.org}: ${c.line}`) : warn(`${o.org}: ${c.line}: ${c.fix}`))
+  return out
+}
 
 // One data root, checked in full: where it is, what git makes of it, the org half it carries
 // and the catalogue in it. Every check here is answerable from that root alone, which is what
@@ -138,7 +155,7 @@ function rootFindings (root) {
         bad: 'git has no user.email to commit with',
       }))
     }
-    out.push(note(`tracker for ${o.org}: ${trackerLabel(o.tracker)}`))
+    out.push(...trackerFindings(o))
   }
 
   // A draft entry is an invitation to correct the catalogue while the repo is still loaded in
@@ -195,11 +212,6 @@ function rootFindings (root) {
 //   rig               { version, root, mark } — the release this checkout stands on, or null
 //   freshness         { skipped, fetchError, behind, upstream }, measured live by the caller
 //   gh                'ok' | 'missing' | anything else for a gh that is not authenticated
-//   jira              { needed, present } — needed when any root has an org tracking in
-//                     Jira, since twg is one tool on one machine
-//   linear            { needed, present, problem }: the same for Linear, `present` being
-//                     whether this machine has a Linear API key, `problem` why not when
-//                     the machine file names a key file rig cannot read
 //   gitConfig         { longpaths, symlinks } as git answered them, or null without git
 //   workRoot          { path, exists, entries } — `entries` is what is directly under it,
 //                     minus the two things rig keeps there itself
@@ -209,7 +221,13 @@ function rootFindings (root) {
 //                     catalogueFreshness }: `state` is `checkouts.describe()` and null when
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
-//                     `orgs` is [{ org, identity: { email, source }, tracker }], and
+//                     `orgs` is [{ org, identity: { email, source }, tracker, provider,
+//                     untracked }]: `provider` { label, via, can, check } for a tracker rig
+//                     knows, `can` the names of what it can do and `check` its provider's
+//                     { ok, line, fix } or null, asked once per kind however many orgs share
+//                     it; `untracked` { count, example } for an org with no tracker, the works
+//                     open or closed in the last 30 days that carry a PREFIX-n key nothing in
+//                     rig.json holds; and
 //                     `catalogueFreshness` is [{ repo, writtenAt, commits }] — one per
 //                     catalogue entry, `commits` null for an entry nothing could measure
 //   works             every root's, in one list — [{ id, closed, contradictions,
@@ -264,16 +282,10 @@ export function doctorFindings (snap = {}) {
     }))
   }
 
+  // gh as the host's: PR state and org resolution. A tracker's own tool or key is said per org,
+  // beside that org's tracker.
   out.push(check('gh authenticated', snap.gh === 'ok',
     { bad: snap.gh === 'missing' ? 'gh not on PATH' : 'PR state and org resolution will not work' }))
-  if (snap.jira?.needed) {
-    out.push(check('twg present', snap.jira.present,
-      { bad: 'Jira ticket creation, fetch and write-back will not work' }))
-  }
-  if (snap.linear?.needed) {
-    out.push(check('Linear API key', snap.linear.present,
-      { bad: snap.linear.problem || 'Linear ticket creation, fetch and write-back will not work (LINEAR_API_KEY, or rig.local.json\'s linear.keyFile)' }))
-  }
 
   // Skipped rather than attempted without git, like every git-dependent check below it.
   if (snap.gitConfig) {

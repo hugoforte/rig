@@ -26,6 +26,15 @@ test('twg adapter: present is false when twg cannot be spawned, true otherwise',
   assert.equal(canned(() => '1.1.0').twg.present(), true)
 })
 
+test('twg adapter: version reads the number out of whatever twg --version prints, and is null without twg', () => {
+  assert.equal(twgViaCli({ exec: () => ({ error: new Error('ENOENT') }) }).version(), null)
+  assert.deepEqual(canned(() => 'twg version 1.3.3 (abc123)\n').twg.version(), { text: '1.3.3', parts: [1, 3, 3] })
+  assert.deepEqual(canned(() => '2.0\n').twg.version(), { text: '2.0', parts: [2, 0, 0] })
+  assert.deepEqual(canned(() => 'dev build\n').twg.version(), { text: 'dev build', parts: null })
+  assert.equal(twgInMemory({ present: false }).version(), null)
+  assert.deepEqual(twgInMemory({ version: '1.1.0' }).version().parts, [1, 1, 0])
+})
+
 test('twg adapter: getIssue reads summary and description from the issue fields', () => {
   const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'KTLO-42', fields: { summary: 'A bug', description: 'Steps to reproduce' } } }))
   assert.deepEqual(twg.getIssue('KTLO-42'), { title: 'A bug', body: 'Steps to reproduce' })

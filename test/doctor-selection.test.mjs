@@ -36,7 +36,6 @@ const twoRoots = (over = {}) => ({
   rig: { version: '3.7.0', root: 'C:\\rig', mark: 'v3.7.0' },
   freshness: { behind: 0, upstream: 'origin/main' },
   gh: 'ok',
-  jira: { needed: false, present: false },
   gitConfig: { longpaths: 'true', symlinks: 'false' },
   workRoot: { path: 'C:\\w', exists: true, entries: [] },
   mirrorRoot: { path: 'C:\\w\\.mirrors', exists: true },

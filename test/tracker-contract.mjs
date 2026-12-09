@@ -45,10 +45,10 @@ export function trackerContract (name, setup) {
     for (const member of ['parseFlag', 'configProblems', 'claims', 'owns', 'placeOf', 'linkScope', 'ignoredOptions']) {
       assert.equal(typeof provider[member], 'function', member)
     }
-    for (const member of ['sameKey', 'check', 'checkLine']) {
+    for (const member of ['sameKey', 'check']) {
       if (member in provider) assert.equal(typeof provider[member], 'function', `${member}, where present`)
     }
-    assert.equal('check' in provider, 'checkLine' in provider, 'a check comes with the line that says it failed')
+    assert.equal('check' in provider, 'via' in provider, 'a tracker reached through a tool says which, and checks it')
     assert.equal(typeof provider.fetch === 'function', provider.can.fetch, 'fetch is there exactly when can.fetch')
     assert.equal(typeof provider.close === 'function', provider.can.close, 'close is there exactly when can.close')
     assert.equal(typeof provider.comment === 'function', provider.can.comment, 'comment is there exactly when can.comment')
@@ -56,6 +56,18 @@ export function trackerContract (name, setup) {
       assert.equal(typeof provider[member] === 'function', provider.can.create, `${member} is there exactly when can.create`)
     }
     if (provider.can.comment && !provider.can.close) assert.ok(provider.footer, 'a tracker rig comments in and does not close says so in a footer')
+  })
+
+  test(`${name}: check answers data, the same answer each time it is asked`, t => {
+    const { provider } = setup()
+    if (!provider.check) return t.skip('reaches no tool or key')
+    const result = provider.check()
+    assert.equal(typeof result.ok, 'boolean')
+    assert.equal(typeof result.tool, 'string')
+    assert.match(result.line, /\S/)
+    if (result.ok) assert.equal(result.fix, undefined)
+    else assert.match(result.fix, /\S/, 'a failing check says what to do')
+    assert.equal(provider.check(), result, 'asked once per provider')
   })
 
   test(`${name}: a config read from --tracker has no problem for routing`, () => {

@@ -511,11 +511,11 @@ const linear = () => current.linear.get()
 const persistFakeTrackers = () => { current.github.persist(); current.jira.persist(); current.linear.persist() }
 // One provider per kind of tracker, by kind, over the adapters above (bin/providers/).
 const trackerProviders = () => (current.providers ??= providerRegistry({ github, jira, linear }))
-// Each tracker with a check of its own (its tool on PATH, its key) among the kinds `configs`
-// name, checked: `{ tracker, result }`, for the places that ask before any call is made.
+// The check of each tracker with a tool or key of its own (twg on PATH, a Linear key) among the
+// kinds `configs` name: one `{ ok, tool, line, fix }` per kind, for init to say before any call.
 function trackerChecks (configs) {
   const kinds = new Set(configs.map(t => t?.kind))
-  return Object.values(trackerProviders()).filter(p => p.check && kinds.has(p.kind)).map(tracker => ({ tracker, result: tracker.check() }))
+  return Object.values(trackerProviders()).filter(p => p.check && kinds.has(p.kind)).map(p => p.check())
 }
 
 // The Linear API key, read at the call that needs it: from LINEAR_API_KEY, else the dotenv file
@@ -2385,9 +2385,9 @@ cmds.init = ({ flags }) => {
   if (auth === 'missing') warn('gh not found on PATH — org resolution, PR state and --ticket need it')
   else if (auth === 'unauthenticated') warn('gh is not authenticated — org resolution and PR state need it (gh auth login)')
   // A tracker's own tool or key only matters to orgs tracked in it: twg is irrelevant to a
-  // GitHub-only setup.
-  for (const { result, tracker } of trackerChecks(Object.values(cfg.tracker || {}))) {
-    if (!result.present) warn(tracker.checkLine(result))
+  // GitHub-only setup. gh, already said above as the host's, is not said twice.
+  for (const result of trackerChecks(Object.values(cfg.tracker || {}))) {
+    if (!result.ok && !(result.tool === 'gh' && auth !== 'ok')) warn(`${result.line}: ${result.fix}`)
   }
 
   say('')
@@ -7195,6 +7195,13 @@ function doctorWork (cfg, id, root, roots) {
     throw e
   }
   const out = { id, closed: !!work.closedAt, contradictions: contradictions(work), folderMissing: false, strays: [], repos: [], holders }
+  // For the org whose tracker is none while its works carry keys: the work's orgs, the keys that
+  // route by org, and whether it is open or closed recently enough to be news.
+  out.ticketed = {
+    orgs: orgsOf(work),
+    keys: (work.tickets || []).filter(routesByOrg),
+    recent: !work.closedAt || Date.now() - Date.parse(work.closedAt) < RECENT_UNTRACKED_DAYS * 86400000,
+  }
   if (out.closed) return leftHere(cfg, work, roots) ? { ...out, leftover: stoppedOn(work) } : out
   out.contextDoc = contextDocFindings(work, root)
   const wd = workDir(cfg, id)
@@ -7238,10 +7245,36 @@ function doctorRoot (name, loc, hasGit) {
       orgs: cfg?.orgs.length ?? 0,
       stamp: orgFileExists ? doctorStamp(readOrg(loc) ?? {}) : null,
     },
-    orgs: (cfg?.orgs ?? []).map(org => ({ org, identity: effectiveIdentity(cfg, org), tracker: cfg.tracker?.[org] || null })),
+    orgs: (cfg?.orgs ?? []).map(org => {
+      const tracker = cfg.tracker?.[org] || null
+      return { org, identity: effectiveIdentity(cfg, org), tracker, provider: doctorTracker(tracker), untracked: null }
+    }),
     drafts: entries.filter(e => e.draft).map(e => e.repo),
     catalogueFreshness: cfg ? catalogueFreshness(root, entries, cfg.mirrorRoot, hasGit) : [],
   }
+}
+
+// An org's tracker as doctor says it: its provider's label, the tool it goes through, what rig
+// can do there, and the provider's check, which each provider answers once per run.
+const TRACKER_ACTS = ['fetch', 'create', 'comment', 'close', 'transition']
+function doctorTracker (tracker) {
+  const p = holdsTickets(tracker) ? trackerProviders()[tracker.kind] : null
+  if (!p) return null
+  return { label: p.label, via: p.via ?? null, can: TRACKER_ACTS.filter(c => p.can[c]), check: p.check ? p.check() : null }
+}
+
+// How many of a root's works, open or closed in the last RECENT_UNTRACKED_DAYS, are in an org
+// with no tracker and carry a PREFIX-n key no tracker in that root's rig.json holds, and one
+// such key to name. Null when none do. A work with no repo yet is in every org of its root.
+const RECENT_UNTRACKED_DAYS = 30
+function untrackedKeys (org, trackers, works, rootOrgs) {
+  const keyed = works
+    .filter(w => w.ticketed?.recent)
+    .map(w => ({ ...w.ticketed, orgs: w.ticketed.orgs.length ? w.ticketed.orgs : rootOrgs }))
+    .filter(w => w.orgs.includes(org))
+    .map(w => w.keys.find(k => trackerOfKey(trackers, k, w.orgs).kind === 'none'))
+    .filter(Boolean)
+  return keyed.length ? { count: keyed.length, example: keyed[0] } : null
 }
 
 // How far each catalogue entry is behind the repo it describes: commits on that repo's default
@@ -7400,13 +7433,11 @@ function doctorSnapshot () {
   const describe = hasGit ? git(toolRoot(), 'describe', '--tags', '--long', '--match', 'v[0-9]*').out : null
   const roots = doctorRootLocations(loc).map(root => doctorRoot(root.name, root.loc, hasGit))
   const disk = freeSpace(cfg.workRoot)
-  // A tracker's tool or key is needed if *any* root tracks in it: twg is one tool on one
-  // machine, and the Linear key one file the machine half points at, so the question is about
-  // the installation and not about whichever knowledge happens to be in hand. One entry per
-  // tracker with a check, by kind: `{ needed, present, problem }`.
-  const checked = new Map(trackerChecks(roots.flatMap(r => r.orgs.map(o => o.tracker))).map(c => [c.tracker.kind, c.result]))
-  const trackerNeeds = Object.fromEntries(Object.values(trackerProviders()).filter(p => p.check).map(p =>
-    [p.kind, checked.has(p.kind) ? { needed: true, ...checked.get(p.kind) } : { needed: false, present: false }]))
+  const rootWorks = roots.map(r => (r.exists ? listWorkIds(r.path).map(id => doctorWork(cfg, id, r.path, loc.roots)) : []))
+  roots.forEach((r, i) => {
+    const trackers = Object.fromEntries(r.orgs.filter(o => o.tracker).map(o => [o.org, o.tracker]))
+    for (const o of r.orgs) if (!holdsTickets(o.tracker)) o.untracked = untrackedKeys(o.org, trackers, rootWorks[i], r.orgs.map(x => x.org))
+  })
 
   return {
     setUp: true,
@@ -7426,7 +7457,6 @@ function doctorSnapshot () {
     rig: { recordFormat: MAJOR, root: toolRoot(), mark: releaseMark({ describe, head: tool.head }) },
     freshness: doctorFreshness(cfg, tool),
     gh: github().auth(),
-    ...trackerNeeds,
     // Skipped rather than attempted without git: doctor is the command you run *because*
     // something is wrong, so it has to reach the end and report everything it can.
     gitConfig: hasGit
@@ -7441,7 +7471,7 @@ function doctorSnapshot () {
     // Every root's works in one list, because the two checks made of them are made of the work
     // root, which is shared. A work id is unique across the roots, so the union needs no
     // tie-breaking and the findings need not say which root a work came from.
-    works: oneCopyEach(roots.filter(r => r.exists).flatMap(r => listWorkIds(r.path).map(id => doctorWork(cfg, id, r.path, loc.roots)))),
+    works: oneCopyEach(rootWorks.flat()),
     disk: disk ? { label: disk.label, freeGb: Math.round(disk.bytes / 1e9) } : null,
   }
 }

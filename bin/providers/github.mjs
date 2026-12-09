@@ -9,8 +9,15 @@ export const kind = 'github'
 
 const repoOf = key => { const [repo, n] = key.split('#'); return { repo, n } }
 
+function checkGh (auth) {
+  if (auth === 'ok') return { ok: true, tool: 'gh', line: 'gh authenticated' }
+  if (auth === 'missing') return { ok: false, tool: 'gh', line: 'gh not found on PATH', fix: 'install the GitHub CLI, then run gh auth login: rig creates, comments on and closes GitHub issues through it' }
+  return { ok: false, tool: 'gh', line: 'gh is not authenticated', fix: 'run gh auth login: rig creates, comments on and closes GitHub issues through gh' }
+}
+
 // `adapter` is a getter, so `gh` is only reached for a ticket some command actually writes.
 export function make ({ adapter } = {}) {
+  let checked
   const previewOf = ({ config, summary, brief }) => ({ repo: config.repo, firstParagraph: brief.split(/\n\s*\n/)[0] || summary })
   const prepareCreate = input => {
     const { repo, firstParagraph } = previewOf(input)
@@ -45,5 +52,8 @@ export function make ({ adapter } = {}) {
     create: input => prepareCreate(input).send(),
     comment (key, body) { const { repo, n } = repoOf(key); adapter().commentIssue(repo, n, body) },
     close (key) { const { repo, n } = repoOf(key); adapter().closeIssue(repo, n) },
+    via: 'gh',
+    // The same `gh auth status` the host's own gh check asks, which the adapter answers once.
+    check: () => (checked ??= checkGh(adapter().auth())),
   }
 }

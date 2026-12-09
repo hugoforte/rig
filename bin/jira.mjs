@@ -9,6 +9,9 @@
 //
 // The interface:
 //   present()                                    is `twg` on PATH? never throws
+//   version()                                    { text, parts: [major, minor, patch] | null } as
+//                                                `twg --version` says it, or null when twg cannot
+//                                                be spawned; never throws
 //   getIssue(key)                                { title, body }
 //   createIssue({ project, type, summary, description, assignee, parent, fields })   the new key
 //   commentIssue(key, body)
@@ -33,6 +36,14 @@ const { fail, parseJson } = jsonCliHelpers(JiraError)
 export const fieldValue = value => typeof value === 'string' ? value : JSON.stringify(value)
 
 const spawnTwg = args => spawnSync('twg', args, { encoding: 'utf8' })
+
+// A version as `twg --version` prints it, whatever words surround the number. `parts` is null
+// when no number is there to read, and `text` is then the answer's first line.
+export function readVersion (answer) {
+  const text = String(answer || '').trim()
+  const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text)
+  return m ? { text: m[0], parts: [Number(m[1]), Number(m[2]), Number(m[3] || 0)] } : { text: text.split('\n')[0], parts: null }
+}
 
 // Plain JSON on stdout, whoever runs rig. With an agent's variables in the environment
 // (CLAUDECODE, AI_AGENT, …) twg 1.3 answers some `-o json` commands, `workitem get` among
@@ -90,6 +101,10 @@ export function twgViaCli ({ exec = spawnTwg } = {}) {
   return {
     present () {
       return !exec(['--version']).error
+    },
+    version () {
+      const r = exec(['--version'])
+      return r.error ? null : readVersion(r.stdout)
     },
     getIssue (key) {
       const out = must(['jira', 'workitem', 'get', key, ...JSON_OUT, '--fields', 'summary,description'])
@@ -159,7 +174,7 @@ export function twgViaCli ({ exec = spawnTwg } = {}) {
   }
 }
 
-// Canned Jira for tests. `state` is mutated in place: { present, issues: { KEY: {
+// Canned Jira for tests. `state` is mutated in place: { present, version, issues: { KEY: {
 // title, body, comments, assignee, parent, fields } }, fields: { project: { type: [{ id, name,
 // allowedValues }] } }, components: { project: [{ id, name }] },
 // boards: { boardId: activeSprintId | null } }.
@@ -169,6 +184,8 @@ export function twgInMemory (state) {
 
   return {
     present: () => state.present !== false,
+    // `version` is what `twg --version` would print; a twg rig's flags need, when unset.
+    version: () => (state.present === false ? null : readVersion(state.version ?? 'twg version 1.3.3')),
     getIssue (key) {
       guard()
       const { title, body } = issue(key)

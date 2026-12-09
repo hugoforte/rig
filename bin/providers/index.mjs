@@ -22,8 +22,10 @@
 //                        nothing written until `send()`
 //   create(input)        optional, where `can.create`: the new key
 //   fetch(key, route), comment(key, body, route), close(key)   optional, each where `can` says so
-//   check(), checkLine(result)   optional: whether its tool or key is here, for init and doctor,
-//                        and the line init says when it is not
+//   via                  optional: the tool or API rig reaches it through, for doctor's line
+//   check()              optional, where it reaches a tool or key: { ok, tool, line, fix } as
+//                        data, `fix` set when not ok; asked once per provider, so once per run
+//                        however many orgs track in it
 // Providers return data and throw TrackerError or RigError; printing is bin/rig.mjs's.
 import { RigError } from '../errors.mjs'
 import * as github from './github.mjs'

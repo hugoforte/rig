@@ -118,10 +118,12 @@ export function resolveJiraFields (jiraClient, t, overrides) {
 export function make ({ adapter } = {}) {
   // twg is how rig reaches Jira, and the one tool a Jira org needs on PATH. Asked once per
   // run, and said as what to do, since "spawnSync twg ENOENT" names neither Jira nor the fix.
-  let twgPresent
+  // `twg --version` is the one spawn both this and `check()` make, so it is made once.
+  let twgVersion
+  const version = () => (twgVersion === undefined ? (twgVersion = adapter().version()) : twgVersion)
+  let checked
   const twg = (org, key) => {
-    twgPresent ??= adapter().present()
-    if (!twgPresent) {
+    if (!version()) {
       throw new TrackerError(`Jira is reached through twg, and twg is not on PATH: install it, or set ${org || 'the org'}'s tracker in rig.json to the one that holds ${key}`)
     }
     return adapter()
@@ -185,7 +187,22 @@ export function make ({ adapter } = {}) {
     // `route` is the one `trackerOfKey` answered, whose org names the fix when twg is missing.
     fetch: (key, route) => twg(route?.org, key).getIssue(key),
     comment: (key, body, route) => twg(route?.org, key).commentIssue(key, body),
-    check: () => ({ present: adapter().present() }),
-    checkLine: () => 'twg not found on PATH — Jira ticket creation, fetch and write-back need it',
+    via: 'twg',
+    check: () => (checked ??= checkTwg(version())),
   }
+}
+
+// The oldest twg whose flags and answers rig is built against (ADR 0001, DESIGN.md decisions
+// 148 and 149: `--output-summary none`, apiVersion 2 answers).
+export const TWG_MIN = [1, 3]
+
+function checkTwg (v) {
+  if (!v) return { ok: false, tool: 'twg', line: 'twg not found on PATH', fix: 'install twg: Jira ticket creation, fetch and write-back need it' }
+  // A version rig cannot read is not called old: twg ran, and its flags are what decide.
+  if (!v.parts) return { ok: true, tool: 'twg', line: `twg on PATH (version not read from "${v.text}")` }
+  const [major, minor] = v.parts
+  const old = major < TWG_MIN[0] || (major === TWG_MIN[0] && minor < TWG_MIN[1])
+  return old
+    ? { ok: false, tool: 'twg', line: `twg ${v.text} is older than ${TWG_MIN.join('.')}`, fix: `update twg to ${TWG_MIN.join('.')} or later: rig sends flags older versions do not know` }
+    : { ok: true, tool: 'twg', line: `twg ${v.text}` }
 }

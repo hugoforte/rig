@@ -97,11 +97,13 @@ export function githubViaGh ({ exec = spawnGh } = {}) {
     refused(args, r)
   }
 
+  // Asked once per adapter: the host's own check and the GitHub tracker's ask the same question.
+  let authed
   return {
     auth () {
+      if (authed) return authed
       const r = exec(['auth', 'status'])
-      if (r.error) return 'missing'
-      return r.status === 0 ? 'ok' : 'unauthenticated'
+      return (authed = r.error ? 'missing' : r.status === 0 ? 'ok' : 'unauthenticated')
     },
     repo (org, name) {
       const out = unless404(['api', `repos/${org}/${name}`, '--jq', '{name,language,visibility}'])

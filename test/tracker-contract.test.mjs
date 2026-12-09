@@ -209,6 +209,56 @@ trackerContract('none', () => ({
   read: () => { throw new Error('a none tracker holds no ticket') },
 }))
 
+// ------------------------------------------------------------ the checks
+
+test('the Jira check finds twg missing, and says to install it', () => {
+  const check = makeJira({ adapter: () => twgViaCli({ exec: () => ({ error: new Error('spawnSync twg ENOENT') }) }) }).check()
+  assert.deepEqual(check, { ok: false, tool: 'twg', line: 'twg not found on PATH', fix: 'install twg: Jira ticket creation, fetch and write-back need it' })
+})
+
+test('the Jira check finds a twg older than 1.3, and says to update it', () => {
+  const check = makeJira({ adapter: () => twgViaCli({ exec: () => answer('twg version 1.2.9\n') }) }).check()
+  assert.equal(check.ok, false)
+  assert.equal(check.line, 'twg 1.2.9 is older than 1.3')
+  assert.match(check.fix, /^update twg to 1\.3 or later/)
+})
+
+test('the Jira check passes twg 1.3 and later, and asks twg once however often it is asked', () => {
+  let spawns = 0
+  const jira = makeJira({ adapter: () => twgViaCli({ exec: () => { spawns++; return answer('2.0.1') } }) })
+  assert.deepEqual(jira.check(), { ok: true, tool: 'twg', line: 'twg 2.0.1' })
+  jira.check()
+  assert.equal(spawns, 1)
+})
+
+test('the Linear check finds no key, and says where one goes', () => {
+  const check = makeLinear({ adapter: () => linearViaApi({ post: () => assert.fail('no request'), apiKey: () => null }) }).check()
+  assert.equal(check.ok, false)
+  assert.equal(check.line, 'no Linear API key')
+  assert.match(check.fix, /LINEAR_API_KEY/)
+  assert.match(check.fix, /linear\.keyFile/)
+  assert.match(check.fix, /secrets tool/)
+})
+
+test('the Linear check finds a placed key, and never carries it', () => {
+  const check = makeLinear({ adapter: () => linearViaApi({ post: () => assert.fail('no request'), apiKey: () => 'lin_api_secret_value' }) }).check()
+  assert.deepEqual(check, { ok: true, tool: 'Linear API key', line: 'Linear API key placed' })
+})
+
+test('the GitHub check says gh missing and gh unauthenticated apart, each with its fix', () => {
+  const missing = makeGithub({ adapter: () => githubInMemory({ auth: 'missing' }) }).check()
+  assert.equal(missing.line, 'gh not found on PATH')
+  assert.match(missing.fix, /install the GitHub CLI/)
+  const unauthenticated = makeGithub({ adapter: () => githubInMemory({ auth: 'unauthenticated' }) }).check()
+  assert.equal(unauthenticated.line, 'gh is not authenticated')
+  assert.match(unauthenticated.fix, /gh auth login/)
+  assert.equal(makeGithub({ adapter: () => githubInMemory({}) }).check().ok, true)
+})
+
+test('none reaches no tool, so it has no check', () => {
+  assert.equal(makeNone().check, undefined)
+})
+
 // ----------------------------------------------------------- the registry
 
 test('the registry holds one provider per kind, each under its own kind', () => {
