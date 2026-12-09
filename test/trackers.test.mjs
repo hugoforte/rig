@@ -507,7 +507,7 @@ test('two orgs at two Jira sites: each ticket is fetched and commented at its ow
     assert.ok(calls.includes('acme.atlassian.net commentIssue ABC-1'), calls.join('\n'))
     assert.ok(calls.includes('example.atlassian.net commentIssue XYZ-1'), calls.join('\n'))
     assert.deepEqual(calls.filter(c => /ABC-1/.test(c) && !c.startsWith('acme.')), [])
-    assert.deepEqual(calls.filter(c => /XYZ-1/.test(c) && !c.startsWith('beta.')), [])
+    assert.deepEqual(calls.filter(c => /XYZ-1/.test(c) && !c.startsWith('example.')), [])
   } finally {
     fs.writeFileSync(file, was)
   }
