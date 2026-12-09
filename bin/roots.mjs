@@ -5,7 +5,7 @@
 //   rig.local.json  the machine half. Gitignored, beside the tool. The roots, an identity
 //                   per org, secrets sources, and a per-machine freshness override.
 //   rig.json        the org half. Committed in the data root, so it travels to every
-//                   machine. Orgs, the tracker per org, the freshness policy, and the
+//                   machine. Orgs, the tracker and host per org, the freshness policy, and the
 //                   record-format stamp.
 //
 // A caller hands this module a **location** — where both files are — and gets one merged
@@ -25,7 +25,7 @@ import { DEFAULT_FRESHNESS } from './freshness.mjs'
 // the org half, and a machine that wants to handle updates its own way overrides one key
 // locally rather than the whole object.
 const MACHINE_KEYS = ['dataRoot', 'dataRoots', 'current', 'workRoot', 'mirrorRoot', 'identities', 'secrets', 'freshness', 'sessions', 'transcripts', 'transcriptSession', 'linear', 'jira']
-const ORG_KEYS = ['orgs', 'tracker', 'writtenBy', 'freshness', 'personal']
+const ORG_KEYS = ['orgs', 'tracker', 'host', 'writtenBy', 'freshness', 'personal']
 // The keys the org half owns outright. A copy in the machine file — `orgs` and `tracker`
 // were both written there by older versions of `init` — is dropped before the merge rather
 // than allowed to shadow the committed answer, and `rig doctor` says so.

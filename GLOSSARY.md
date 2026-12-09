@@ -60,6 +60,10 @@ _Avoid_: ticket number, id
 The module that speaks for one kind of tracker, behind the one port every tracker implements (`bin/providers/`, ADR 0006). It declares what the tracker can do (`can`) and does it over its adapter; nothing outside it names the kind.
 _Avoid_: plugin, integration, driver
 
+**Host**:
+Where an org's repos live and their pull requests are reviewed and merged, behind the one port every host implements (`bin/hosts/`, ADR 0006). GitHub is the only one, and the default when `rig.json` names no `host.<org>`. Not an agent host, which is where agent sessions run.
+_Avoid_: forge, remote, platform
+
 **Way in**:
 How rig reaches an org's tracker, named by `via` in `rig.json`: `twg` or `rest` for Jira, the default when `via` is absent being the first the provider lists. The provider picks its adapter by it.
 _Avoid_: backend, transport, client
@@ -93,7 +97,7 @@ The record an agent host keeps of one session: what was said and done in it. A w
 _Avoid_: log (a commit log is something else), chat, history
 
 **Reader**:
-The one module that knows an agent host's session files, under `readers/`: it says where and when a session ran and what it did, and gives the session as rig's events. `bin/` knows no host; a machine names a reader for each place its hosts keep sessions.
+The one module that knows an agent host's session files, under `readers/`: it says where and when a session ran and what it did, and gives the session as rig's events. `bin/` knows no agent host; a machine names a reader for each place its hosts keep sessions.
 _Avoid_: adapter, parser, plugin
 
 **Extract**:

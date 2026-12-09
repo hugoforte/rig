@@ -19,8 +19,10 @@
 
 // Where a `✗` sends you. rig's own tracker, because a contradiction is rig's bug and not the
 // reader's — see `docs/agents/issue-tracker.md`. It lives here because both the reports that
-// use it are contradictions, and this is the module that words them.
-export const ISSUES_URL = 'https://github.com/hugoforte/rig/issues'
+// use it are contradictions, and this is the module that words them. `RIG_URL` is rig's own
+// repo, which a new data root's README also links.
+export const RIG_URL = 'https://github.com/hugoforte/rig'
+export const ISSUES_URL = `${RIG_URL}/issues`
 
 // How many entries the catalogue-freshness line names before it stops counting out loud. A
 // display bound and not a threshold: the count is always the whole population, and the tail of
@@ -173,6 +175,8 @@ function rootFindings (root, counted = new Set()) {
       }))
     }
     out.push(...trackerFindings(o, counted))
+    // A host rig does not know leaves the org's repos unreachable: no clone, no PR, no merge.
+    if (o.hostProblem) out.push(warn(`${o.org}: ${o.hostProblem}`))
   }
 
   // A draft entry is an invitation to correct the catalogue while the repo is still loaded in
@@ -239,7 +243,9 @@ function rootFindings (root, counted = new Set()) {
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
 //                     `orgs` is [{ org, identity: { email, source }, tracker, provider,
-//                     untracked, unknownKind, mapProblems }]: `mapProblems` what is wrong
+//                     untracked, unknownKind, mapProblems, hostProblem }]: `hostProblem`
+//                     what is wrong with rig.json's `host.<org>`, as a sentence, or null;
+//                     `mapProblems` what is wrong
 //                     with a `transitions` map on an org with no tracker, as sentences;
 //                     `unknownKind` the kind rig.json names when
 //                     no provider has it, else null; `provider` { label, via, can, check,

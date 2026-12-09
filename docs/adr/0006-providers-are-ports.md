@@ -11,6 +11,9 @@ Amended 2026-12-09 by [ADR 0007](0007-opt-in-ticket-transitions.md): `can.transi
 Jira and Linear, and their providers implement `transition(key, moment, route)`. "`transition` is
 false for every tracker today" below describes the port before that ADR.
 
+Extended 2026-12-09 by [The host is a port too](#the-host-is-a-port-too): the VCS host stands
+behind a port of its own, beside the tracker port.
+
 ## Context
 
 rig talks to three trackers: GitHub Issues, Jira through `twg` (ADR 0001), and Linear through its
@@ -106,3 +109,50 @@ way in, and picks one per call from the org's config. DESIGN.md decision 241 rec
   come from the providers. Moving those lines, validating `tracker.<org>` when rig.json loads,
   the capability line per org, and opt-in transitions are later stages of the review's
   migration path.
+
+## The host is a port too
+
+**Context.** The tracker port left the other half of `bin/github.mjs` where it was. Where an
+org's repos are cloned from, a repo's visibility, every pull request rig opens, finds, edits,
+reviews and merges, stacks, labels, the Pages site a reading page goes to, and the web URLs rig
+writes were reached by calling the `gh` adapter straight from `bin/rig.mjs`, about forty call
+sites, with `https://github.com/` spelled out in `bin/rig.mjs`, `bin/worktrees.mjs`,
+`bin/prpage.mjs` and `bin/release.mjs`. A second host would have been another round of edits
+across the core, which is what the tracker port ended for trackers.
+
+**Decision.** The VCS host is a port of its own, built the way the tracker port is, with no second
+host built yet:
+
+- `bin/hosts/` holds one module per kind of host (`github.mjs`) and the registry (`index.mjs`).
+  Each module exports `make({ adapter })` over a getter for its adapter. GitHub's stands on the
+  same `gh` adapter as the GitHub Issues provider: one adapter, two ports, since the split is
+  the boundary the core calls through, not a second client.
+- The port: `kind`, `label`; the URL members `cloneUrl`, `webRemote`, `specOf`, `prFromUrl`,
+  `prUrlShape` and `changelogUrl`, which need no adapter; and the calls `auth`, `repo`,
+  `repoExists`, `clone`, `createRepo`, `prForBranch`, `prsOnto`, `prByNumber`, `prTimeline`,
+  `createPr`, `editPr`, `prReview`, `prReadiness`, `mergeQueue`, `mergePr`, `mergeStack`,
+  `stacks`, `stackTool`, `linkStack`, `labels`, `pagesSite`, `putPage` and `commitExists`, which
+  carry the adapter's contract unchanged. The registry's header is the list.
+- `bin/rig.mjs` reaches the host only through `hostFor(org)`, or `host()` for the data root's own
+  repo and for what belongs to no repo (whether `gh` is signed in). `rig.json` may name an org's
+  host as `host.<org>: { "kind": "github" }`, and an org it names none for is on GitHub. The data
+  root's host is always the default: rig.json is read out of the data root, so it cannot name
+  the host the data root is cloned from.
+- A `host.<org>` with no kind, or a kind rig does not know, is a problem `rig doctor` counts, and
+  a refusal naming rig.json at the first call that reaches that org's host.
+- `RIG_FAKE_REMOTES` stays a host-agnostic seam in `bin/worktrees.mjs`: a directory of bare
+  repos stands in for every host's clone URL.
+- `test/host-contract.mjs` holds the cases every host passes (a repo and its visibility, a pull
+  request opened, found and edited, its readiness and checks, its merge, the labels), run over
+  the in-memory adapter and over `githubViaGh` fed canned `gh` answers. A test reads
+  `bin/rig.mjs` and fails on a `github()` call or a GitHub URL, written or matched.
+
+**Consequences.**
+
+- Behavior and output are unchanged. Every message that says "GitHub" still does: those are
+  prose about the only host there is, not routing.
+- `bin/release-gather.mjs` keeps its own `gh` adapter. It runs in rig's release workflow, for
+  rig's own repository on GitHub, outside any data root, and `pullsForCommit` is the one call it
+  makes; it is not a call the core makes, so it is not on the port.
+- A second host is one module in `bin/hosts/`, its adapter, and a run of the contract suite.
+  Moving rig's own pull request states off GitHub's words (`OPEN`, `MERGED`) is the next stage.

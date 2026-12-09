@@ -128,12 +128,6 @@ export function pageRegionRemoved (body) {
   return REGION.test(text) ? text.replace(REGION, '').replace(/^(\r?\n)+/, '') : text
 }
 
-// The org, repo and number of a GitHub pull request's URL, or null for anything else.
-export function prFromUrl (text) {
-  const m = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)(?:[/?#]\S*)?$/.exec(text)
-  return m ? { org: m[1], repo: m[2], number: Number(m[3]), url: `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}` } : null
-}
-
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
 const threshold = ({ lines, files }) => [lines !== null && count(lines, 'line'), files !== null && count(files, 'file')].filter(Boolean).join(' or ')
 

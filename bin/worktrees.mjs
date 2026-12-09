@@ -9,19 +9,17 @@
 //   decision 9    a mirror is made on first use and fetched on every cut — no scheduled fetch
 //   decision 10   a new branch is based on that repo's own remote HEAD, not a global default
 //
-// The seam is where a repo's remote lives, and it is the module's own: `remotesOnGitHub`
-// is production (https://github.com/<org>/<repo>.git) and `remotesInDirectory` points at a
-// directory of bare repos, which is what lets a test attach a real repo with no network and
-// no `gh`. rig picks the adapter from RIG_FAKE_REMOTES, as it picks the in-memory `gh` and
-// `twg` ones; see `trees()` in rig.mjs.
+// The seam is where a repo's remote lives: `remotes.url(org, repo)`. In production it is the
+// org's host's clone URL (bin/hosts/), and `remotesInDirectory` points at a directory of bare
+// repos, which is what lets a test attach a real repo with no network and no `gh`, whatever
+// the host. rig picks one from RIG_FAKE_REMOTES, as it picks the in-memory `gh` and `twg`
+// adapters; see `trees()` in rig.mjs.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { RigError } from './errors.mjs'
 import { discover, headBranch, refSha, symref } from './gitfs.mjs'
 import { NO_PROMPT_ENV, NEEDS_CREDENTIALS, signIn } from './remote-env.mjs'
-
-export const remotesOnGitHub = () => ({ url: (org, repo) => `https://github.com/${org}/${repo}.git` })
 
 // A directory laid out the way the mirror root is, so a test's remote is a real repo git
 // clones, fetches and pushes to for real — only local.

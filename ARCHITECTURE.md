@@ -69,12 +69,12 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 | System | Module | Reached through | Auth | What rig does |
 |---|---|---|---|---|
 | Git remotes | `bin/worktrees.mjs`, `bin/checkouts.mjs` | `git` | the machine's git credentials | mirror, fetch, push the data root |
-| GitHub (host) | `bin/github.mjs` | `gh` CLI, `gh api` GraphQL | `gh auth` | repo lookup and visibility, PRs, checks rollup, merge, stacks, labels, Pages, data repo create |
+| GitHub (host) | `bin/hosts/github.mjs` over `bin/github.mjs` | `gh` CLI, `gh api` GraphQL | `gh auth` | clone URL, repo lookup and visibility, PRs, checks rollup, merge, stacks, labels, Pages, data repo create, web URLs |
 | GitHub Issues (tracker) | `bin/providers/github.mjs` over `bin/github.mjs` | `gh` | `gh auth` | create, comment, close |
 | Jira through twg (`via: "twg"`, the default) | `bin/providers/jira.mjs` over `bin/jira.mjs` | `twg` CLI (ADR 0001) | twg's own config | fetch, create (with fields, parent, sprint, components), comment, transition where the org maps it |
 | Jira through REST (`via: "rest"`) | `bin/providers/jira.mjs` over `bin/jira-rest.mjs` | Jira Cloud REST API v3 and Agile 1.0 at `tracker.<org>.site`, requested by a `node` child; bodies as ADF (`bin/markdown-adf.mjs`) | `JIRA_EMAIL` and `JIRA_API_TOKEN`, or `jira.keyFile`; sent only to an Atlassian Cloud site or one `jira.sites` lists | the same as through twg |
 | Linear | `bin/providers/linear.mjs` over `bin/linear.mjs` | GraphQL, posted by a `node` child | `LINEAR_API_KEY` or `linear.keyFile` | fetch, create, comment, transition where the org maps it |
-| CI | `bin/github.mjs`, `bin/deploys.mjs` | GitHub's check rollup; `.github/workflows` files | as GitHub | read PR checks; name push-triggered deploys |
+| CI | `bin/hosts/github.mjs`, `bin/deploys.mjs` | GitHub's check rollup; `.github/workflows` files | as GitHub | read PR checks; name push-triggered deploys |
 | Agent hosts | `bin/sessions.mjs`, `readers/*.mjs` | local session files | none | read transcripts for retro, struggles, chats |
 | Docs | `skills/rig-docs` | the agent's own tools | the agent's | rig supplies the targets; the skill writes |
 
@@ -96,11 +96,17 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 
 **Checks.** A provider that reaches a tool or a key answers `check()` with `{ ok, tool, line, fix }`: GitHub asks `gh auth status`, Jira through twg reads `twg --version` and flags a twg older than 1.3, Jira through REST asks whether a site is set and an email and token are placed (no request, so doctor stays offline), Linear asks whether a key is placed (`LINEAR_API_KEY` or `linear.keyFile`) and never carries the key. Each is asked once per run. `doctorSnapshot()` puts each org's provider (label, `via`, what it `can`, its check) on the org, and `bin/doctor.mjs` words it, staying pure. `rig init` warns with the same checks.
 
-**What is not behind a port yet.** VCS-host calls go straight to `github()` from about 40 places, and doctor's `gh authenticated` line is the host's. The review covers what that costs.
+**The host port (ADR 0006, "The host is a port too").** The VCS host is a port of its own beside the tracker port. `bin/hosts/` holds one module per kind of host (`github.mjs`) and the registry (`index.mjs`, whose header lists every member). A host answers its URLs with no adapter (`cloneUrl()`, `webRemote()`, `specOf()`, `prFromUrl()`, `prUrlShape`, `changelogUrl()`) and passes the rest to its adapter: `auth()`, the repo calls (`repo()`, `repoExists()`, `clone()`, `createRepo()`), the pull request calls (`prForBranch()`, `prsOnto()`, `prByNumber()`, `prTimeline()`, `createPr()`, `editPr()`), review and readiness (`prReview()`, `prReadiness()`, `mergeQueue()`), merges (`mergePr()`, `mergeStack()`), stacks and labels (`stacks()`, `stackTool()`, `linkStack()`, `labels()`) and Pages (`pagesSite()`, `putPage()`, `commitExists()`). GitHub's host and the GitHub Issues provider stand on the one `gh` adapter. `bin/rig.mjs` reaches a host only through `hostFor(org)`, which reads `host.<org>` in `rig.json` (GitHub when absent), or `host()` for the data root's own repo and for `gh auth status`; it calls no `github()` and writes no GitHub URL, which `test/host-contract.test.mjs` checks by reading it. A `host.<org>` with a kind rig does not know is a doctor warning and a refusal at the first call to that host. `bin/release-gather.mjs` keeps its own `gh` adapter: it runs in rig's release workflow, outside any data root.
 
-**Adapters and fakes.** Each external module exports a real adapter and an in-memory one: `githubViaGh` and `githubInMemory`, `twgViaCli` and `twgInMemory`, `jiraViaRest` and `jiraRestInMemory`, `linearViaApi` and `linearInMemory`. `adapterResolver()` picks the fake when `RIG_FAKE_GITHUB`, `RIG_FAKE_TWG`, `RIG_FAKE_JIRA_REST` or `RIG_FAKE_LINEAR` names a JSON state file, and `persistFakeTrackers()` writes the state back. `RIG_FAKE_REMOTES` swaps GitHub clone URLs for a folder of bare repos, so git runs for real without a network. Unit tests feed the real adapters a canned `exec` with answers of the shape the real CLI gives. `test/tracker-contract.mjs` holds the cases every tracker provider passes, and `test/tracker-contract.test.mjs` runs them over each provider's in-memory adapter and over its real adapter with canned answers.
+```json
+"host": {
+  "some-org": { "kind": "github" }
+}
+```
 
-**The other port-shaped seam.** Session readers: `readers/claude-code.mjs` and `readers/codex.mjs` each export `meta` and `events`, `bin/sessions.mjs` registers them by host name, and nothing else in `bin/` knows a host. The tracker port follows the same pattern; the review proposes it for hosts too. Neither loads code from outside the tool (ADR 0006).
+**Adapters and fakes.** Each external module exports a real adapter and an in-memory one: `githubViaGh` and `githubInMemory`, `twgViaCli` and `twgInMemory`, `jiraViaRest` and `jiraRestInMemory`, `linearViaApi` and `linearInMemory`. `adapterResolver()` picks the fake when `RIG_FAKE_GITHUB`, `RIG_FAKE_TWG`, `RIG_FAKE_JIRA_REST` or `RIG_FAKE_LINEAR` names a JSON state file, and `persistFakeTrackers()` writes the state back. `RIG_FAKE_REMOTES` swaps every host's clone URLs for a folder of bare repos, so git runs for real without a network. Unit tests feed the real adapters a canned `exec` with answers of the shape the real CLI gives. `test/tracker-contract.mjs` holds the cases every tracker provider passes, and `test/tracker-contract.test.mjs` runs them over each provider's in-memory adapter and over its real adapter with canned answers. `test/host-contract.mjs` and `test/host-contract.test.mjs` do the same for every host.
+
+**The other port-shaped seam.** Session readers: `readers/claude-code.mjs` and `readers/codex.mjs` each export `meta` and `events`, `bin/sessions.mjs` registers them by host name, and nothing else in `bin/` knows a host. The tracker and host ports follow the same pattern. None loads code from outside the tool (ADR 0006).
 
 ## Prompts, templates and skills
 
@@ -119,11 +125,12 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 | `rig.mjs` | orchestration | dispatcher, all commands, most policy glue |
 | `roots.mjs` | seam | config files, data root registry and choice |
 | `checkouts.mjs`, `gitfs.mjs` | seam | data root sync and lock; reading git files |
-| `worktrees.mjs`, `remote-env.mjs` | seam | mirrors, worktrees, remote URL, no-prompt env |
+| `worktrees.mjs`, `remote-env.mjs` | seam | mirrors, worktrees, the remote URL seam, no-prompt env |
 | `github.mjs`, `jira.mjs`, `jira-rest.mjs`, `linear.mjs`, `cli.mjs`, `http.mjs` | seam | external adapters, their CLI helpers, and the HTTP child and key files the API adapters share |
 | `markdown-adf.mjs` | pure | markdown to ADF for what rig writes to Jira's REST API, and ADF back to text |
 | `trackers.mjs` | routing | key to tracker, by what the providers answer |
 | `providers/` | seam | the tracker port: one provider per kind, and the registry |
+| `hosts/` | seam | the VCS host port: one host per kind, its URLs, and the registry |
 | `sessions.mjs`, `extract.mjs`, `redact.mjs` | seam and pure | agent transcripts, extracts, secret redaction |
 | `version.mjs`, `migrations/` | seam | record format and `rig.json` migrations |
 | `phase.mjs`, `workstate.mjs`, `stages.mjs`, `attempts.mjs`, `next.mjs` | pure | phase, finish state, stacks, attempts, offers |

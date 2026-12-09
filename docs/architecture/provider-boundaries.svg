@@ -35,13 +35,13 @@
   </g>
 
   <rect x="50" y="374" width="390" height="120" rx="6" fill="#fff5f4" stroke="#b3261e" stroke-dasharray="5 3"/>
-  <text x="62" y="394" fill="#b3261e" font-weight="bold">VCS host and CI: no seam</text>
+  <text x="62" y="394" fill="#b3261e" font-weight="bold">VCS host: a port in bin/hosts/; CI: no seam</text>
   <g fill="#333" font-size="11.5">
-    <text x="62" y="413">about 40 direct github() calls: repo, visibility, PRs,</text>
+    <text x="62" y="413">hostFor(org), host(): repo, visibility, PRs,</text>
     <text x="62" y="429">checks rollup, review threads, merge, gh stack, labels,</text>
     <text x="62" y="445">Pages, data repo create</text>
     <text x="62" y="461">GitHub PR states stored in work.json, read in 6 modules</text>
-    <text x="62" y="477">clone URL: remotesOnGitHub; CI: .github/workflows only</text>
+    <text x="62" y="477">clone URL: the host's cloneUrl; CI: .github/workflows only</text>
   </g>
 
   <!-- trackers.mjs -->
@@ -115,7 +115,7 @@
   <g fill="#333" font-size="11.5">
     <text x="45" y="572">rig.json tracker.&lt;org&gt;: kind github | jira | linear | none,</text>
     <text x="45" y="588">  plus repo | project, type, fields, board | team</text>
-    <text x="45" y="604">no host key: the host is always GitHub</text>
+    <text x="45" y="604">host.&lt;org&gt;: kind github, the default and the only host so far</text>
     <text x="45" y="620">rig.local.json: linear.keyFile (machine only); no schema check on load</text>
   </g>
   <rect x="570" y="530" width="500" height="110" rx="8" fill="#f7f7f7" stroke="#999"/>
@@ -124,6 +124,6 @@
     <text x="585" y="572">each adapter has an in-memory twin: githubInMemory, twgInMemory, linearInMemory</text>
     <text x="585" y="588">RIG_FAKE_GITHUB / _TWG / _LINEAR name a JSON state file</text>
     <text x="585" y="604">RIG_FAKE_REMOTES: bare repos on disk instead of GitHub</text>
-    <text x="585" y="620">canned exec answers check parsers; no shared contract suite</text>
+    <text x="585" y="620">canned exec answers check parsers; a contract suite per port</text>
   </g>
 </svg>

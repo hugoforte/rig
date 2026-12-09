@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { PAGE_DEFAULTS, pageThreshold, pageSize, pageDue, pageSite, pageAddress, pageMetas, pageLine, pageSaying, pageSourceAllowed, pageLinkable, pageRegion, pageRegionRemoved, prFromUrl } from '../bin/prpage.mjs'
+import { PAGE_DEFAULTS, pageThreshold, pageSize, pageDue, pageSite, pageAddress, pageMetas, pageLine, pageSaying, pageSourceAllowed, pageLinkable, pageRegion, pageRegionRemoved } from '../bin/prpage.mjs'
 
 // ------------------------------------------------- how big is big
 
@@ -206,12 +206,6 @@ test('taking the region out leaves what the person wrote, and only that', () => 
   assert.equal(pageRegionRemoved('Mine, naming <!-- rig:reading-page -->.'), 'Mine, naming <!-- rig:reading-page -->.')
 })
 
-test('a PR by URL gives its org, repo and number, and anything else is refused', () => {
-  assert.deepEqual(prFromUrl('https://github.com/acme/billing/pull/12'), { org: 'acme', repo: 'billing', number: 12, url: 'https://github.com/acme/billing/pull/12' })
-  assert.deepEqual(prFromUrl('https://github.com/acme/billing/pull/12/files').number, 12)
-  assert.equal(prFromUrl('https://gitlab.example.invalid/acme/billing/pull/12'), null)
-  assert.equal(prFromUrl('billing'), null)
-})
 
 // ------------------------------------------------- the address and the page's own word
 

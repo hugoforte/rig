@@ -348,6 +348,13 @@ test('the tracker for an org is reported, including when there is none', () => {
   assert.equal(problemCount(unknown), 1, 'a tracker rig cannot use counts')
 })
 
+test('a host kind rig does not know is a problem doctor counts, named with the org', () => {
+  const found = doctorFindings(withOrgs({ ...org(null), hostProblem: 'host.acme in rig.json names "paper", which is not a host rig knows (github)' }))
+  assert.equal(only(found, /acme: host/).says, 'acme: host.acme in rig.json names "paper", which is not a host rig knows (github)')
+  assert.equal(only(found, /acme: host/).verdict, 'warn')
+  assert.equal(problemCount(found), 1)
+})
+
 test('an installation that knows one root never names it — there is nothing to tell it from', () => {
   const found = doctorFindings(snap({ dataRoots: [root({ name: 'hugoforte' })] }))
   assert.equal(only(found, /^data root$/).dim, 'C:\\rig-data')

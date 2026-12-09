@@ -20,6 +20,8 @@
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { MAJOR } from './version.mjs'
+// rig releases on GitHub, so its release notes link GitHub's changelog pages.
+import { changelogUrl } from './hosts/github.mjs'
 
 // The bumps a PR may ask for. `major` is absent on purpose: it is `MIGRATIONS.length`
 // (ADR 0002), derived so it cannot be forgotten, and a label that could raise it would hand
@@ -235,10 +237,7 @@ export function releaseNotes ({ tag, previousTag, repo, pulls = [] }) {
   const body = sections.length
     ? sections.join('\n\n')
     : 'No pull request carried the commits in this release.'
-  const changelog = previousTag
-    ? `https://github.com/${repo}/compare/${previousTag}...${tag}`
-    : `https://github.com/${repo}/commits/${tag}`
-  return `${body}\n\n**Full changelog**: ${changelog}\n`
+  return `${body}\n\n**Full changelog**: ${changelogUrl(repo, previousTag, tag)}\n`
 }
 
 // -------------------------------------------------------------- what a checkout is on
