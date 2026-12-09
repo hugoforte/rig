@@ -204,6 +204,20 @@ test('jiraViaRest: an error says the HTTP status and what Jira said, never the t
   assert.throws(() => rest({}, { request: unreachable }).jira.getIssue('PROJ-1'), e => !e.message.includes(TOKEN) && /could not reach Jira at acme\.atlassian\.net/.test(e.message))
 })
 
+test('jiraViaRest: an error body not in the shape Jira documents is still a JiraError, saying what it can', () => {
+  const odd = body => () => ({ status: 400, text: JSON.stringify(body) })
+  const says = body => {
+    try { rest({}, { request: odd(body) }).jira.getIssue('PROJ-1') } catch (e) {
+      assert.ok(e instanceof JiraError, `${e.constructor.name}: ${e.message}`)
+      return e.message.replace(/^.*?PROJ-1: /, '')
+    }
+    assert.fail('no error')
+  }
+  assert.equal(says({ errorMessages: { summary: 'required' } }), JSON.stringify({ errorMessages: { summary: 'required' } }))
+  assert.equal(says({ errorMessages: 'one message' }), 'one message')
+  assert.equal(says({ errorMessages: [], errors: 'flat' }), JSON.stringify({ errorMessages: [], errors: 'flat' }))
+})
+
 test('jiraViaRest: a 401 names where the token it sent came from', () => {
   const refused = () => ({ status: 401, text: '' })
   const from = where => jiraViaRest({ request: refused, site: 'acme.atlassian.net', credentials: () => ({ ...creds(), from: where }) })

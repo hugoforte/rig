@@ -78,9 +78,15 @@ export function jiraCredentials ({ env = {}, keyFile, readFile } = {}) {
   return email && token ? { email, token, from } : null
 }
 
-// What Jira said was wrong: `errorMessages` and the per-field `errors`.
+// What Jira said was wrong: `errorMessages` and the per-field `errors`. A body in another shape
+// is said as the text it was, so a proxy's or an older server's answer still fails as a JiraError.
 function jiraSays (body, text) {
-  const said = [...(body?.errorMessages || []), ...Object.entries(body?.errors || {}).map(([k, v]) => `${k}: ${v}`)]
+  const messages = body?.errorMessages
+  const errors = body?.errors
+  const said = [
+    ...(Array.isArray(messages) ? messages : typeof messages === 'string' ? [messages] : []),
+    ...(errors && typeof errors === 'object' && !Array.isArray(errors) ? Object.entries(errors).map(([k, v]) => `${k}: ${v}`) : []),
+  ]
   return said.length ? said.join('; ') : firstLine(text) || 'no message'
 }
 
