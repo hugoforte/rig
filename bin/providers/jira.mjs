@@ -198,6 +198,7 @@ export const TWG_MIN = [1, 3]
 
 function checkTwg (v) {
   if (!v) return { ok: false, tool: 'twg', line: 'twg not found on PATH', fix: 'install twg: Jira ticket creation, fetch and write-back need it' }
+  if (v.failed) return { ok: false, tool: 'twg', line: `twg --version failed: ${v.text}`, fix: 'run twg yourself to see why, and repair or reinstall it: Jira ticket creation, fetch and write-back need it' }
   // A version rig cannot read is not called old: twg ran, and its flags are what decide.
   if (!v.parts) return { ok: true, tool: 'twg', line: `twg on PATH (version not read from "${v.text}")` }
   const [major, minor] = v.parts

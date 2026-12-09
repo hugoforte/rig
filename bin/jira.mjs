@@ -8,10 +8,11 @@
 // cannot read fails with the raw output rather than guessing.
 //
 // The interface:
-//   present()                                    is `twg` on PATH? never throws
 //   version()                                    { text, parts: [major, minor, patch] | null } as
-//                                                `twg --version` says it, or null when twg cannot
-//                                                be spawned; never throws
+//                                                `twg --version` says it (stdout, else stderr);
+//                                                { text: its first stderr line, parts: null,
+//                                                failed: true } when it exits non-zero; null when
+//                                                twg cannot be spawned. Never throws
 //   getIssue(key)                                { title, body }
 //   createIssue({ project, type, summary, description, assignee, parent, fields })   the new key
 //   commentIssue(key, body)
@@ -21,7 +22,7 @@
 //   fieldMetadata(project, type)                  [{ id, name }] for `--field` by name
 //   projectComponents(project)                    [{ id, name }] the project's components
 //   activeSprintId(boardId)                       the board's active sprint id, or null
-// Every call but present() throws JiraError when twg is missing or the call fails.
+// Every call but version() throws JiraError when twg is missing or the call fails.
 import { spawnSync } from 'node:child_process'
 import { TrackerError } from './errors.mjs'
 import { jsonCliHelpers, cliRunner } from './cli.mjs'
@@ -99,12 +100,11 @@ export function twgViaCli ({ exec = spawnTwg } = {}) {
   const { must } = cliRunner('twg', exec, fail)
 
   return {
-    present () {
-      return !exec(['--version']).error
-    },
     version () {
       const r = exec(['--version'])
-      return r.error ? null : readVersion(r.stdout)
+      if (r.error) return null
+      if (r.status !== 0) return { text: String(r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0], parts: null, failed: true }
+      return readVersion(r.stdout || r.stderr)
     },
     getIssue (key) {
       const out = must(['jira', 'workitem', 'get', key, ...JSON_OUT, '--fields', 'summary,description'])
@@ -183,7 +183,6 @@ export function twgInMemory (state) {
   const issue = key => state.issues[key] || fail(`${key}: no such issue (in-memory Jira)`)
 
   return {
-    present: () => state.present !== false,
     // `version` is what `twg --version` would print; a twg rig's flags need, when unset.
     version: () => (state.present === false ? null : readVersion(state.version ?? 'twg version 1.3.3')),
     getIssue (key) {

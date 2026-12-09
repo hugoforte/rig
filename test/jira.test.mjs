@@ -21,11 +21,6 @@ const canned = reply => {
   return { calls, twg: twgViaCli({ exec }) }
 }
 
-test('twg adapter: present is false when twg cannot be spawned, true otherwise', () => {
-  assert.equal(twgViaCli({ exec: () => ({ error: new Error('ENOENT') }) }).present(), false)
-  assert.equal(canned(() => '1.1.0').twg.present(), true)
-})
-
 test('twg adapter: version reads the number out of whatever twg --version prints, and is null without twg', () => {
   assert.equal(twgViaCli({ exec: () => ({ error: new Error('ENOENT') }) }).version(), null)
   assert.deepEqual(canned(() => 'twg version 1.3.3 (abc123)\n').twg.version(), { text: '1.3.3', parts: [1, 3, 3] })
@@ -33,6 +28,12 @@ test('twg adapter: version reads the number out of whatever twg --version prints
   assert.deepEqual(canned(() => 'dev build\n').twg.version(), { text: 'dev build', parts: null })
   assert.equal(twgInMemory({ present: false }).version(), null)
   assert.deepEqual(twgInMemory({ version: '1.1.0' }).version().parts, [1, 1, 0])
+})
+
+test('twg adapter: a twg --version that exits non-zero is a failure, said by its stderr', () => {
+  const broken = canned(() => ({ code: 1, err: 'twg: config file is corrupt\nsee twg doctor\n' })).twg.version()
+  assert.deepEqual(broken, { text: 'twg: config file is corrupt', parts: null, failed: true })
+  assert.deepEqual(canned(() => ({ code: 0, err: 'twg 1.3.4\n' })).twg.version(), { text: '1.3.4', parts: [1, 3, 4] }, 'a version printed on stderr is read too')
 })
 
 test('twg adapter: getIssue reads summary and description from the issue fields', () => {
@@ -365,7 +366,7 @@ test('in-memory adapter: fieldMetadata, projectComponents and activeSprintId rea
 
 test('in-memory adapter: present false makes every call fail like a missing twg', () => {
   const twg = twgInMemory({ ...world(), present: false })
-  assert.equal(twg.present(), false)
+  assert.equal(twg.version(), null)
   assert.throws(() => twg.getIssue('KTLO-1'), /twg not found on PATH/)
 })
 

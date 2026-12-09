@@ -223,6 +223,13 @@ test('the Jira check finds a twg older than 1.3, and says to update it', () => {
   assert.match(check.fix, /^update twg to 1\.3 or later/)
 })
 
+test('the Jira check fails a twg whose --version exits non-zero, saying its first stderr line', () => {
+  const check = makeJira({ adapter: () => twgViaCli({ exec: () => answer({ code: 1, err: 'twg: config file is corrupt\n' }) }) }).check()
+  assert.equal(check.ok, false)
+  assert.equal(check.line, 'twg --version failed: twg: config file is corrupt')
+  assert.match(check.fix, /\S/)
+})
+
 test('the Jira check passes twg 1.3 and later, and asks twg once however often it is asked', () => {
   let spawns = 0
   const jira = makeJira({ adapter: () => twgViaCli({ exec: () => { spawns++; return answer('2.0.1') } }) })
