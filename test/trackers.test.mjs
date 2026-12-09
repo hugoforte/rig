@@ -440,6 +440,23 @@ test('rig init --tracker org=jira+rest writes via and site into rig.json', () =>
   assert.doesNotMatch(r.out, /twg/, 'a REST org needs no twg')
 })
 
+test('rig init --tracker again keeps what the flag does not say: type, fields, board and transitions', () => {
+  const kept = { type: 'Story', fields: { assignee: 'me', sprint: 'active' }, board: 42, transitions: { started: ['In Progress'], landed: ['Done'] } }
+  setTracker({ kind: 'jira', project: 'ABC', via: 'rest', site: 'acme.atlassian.net', ...kept })
+  const before = readJson(path.join(install.dataRoot, 'rig.json'))
+  let r = initWith('jira+rest:ABC@acme.atlassian.net')
+  assert.equal(r.code, 0, r.out)
+  assert.deepEqual(readJson(path.join(install.dataRoot, 'rig.json')), before, 'the same flag again changes nothing')
+  // Switching the way in is what the setup prompt has the flag for: the flag's keys win.
+  r = initWith('jira+twg:ABC')
+  assert.equal(r.code, 0, r.out)
+  assert.deepEqual(readJson(path.join(install.dataRoot, 'rig.json')).tracker.acme, { kind: 'jira', project: 'ABC', via: 'twg', site: 'acme.atlassian.net', ...kept })
+  // Another kind is another tracker: nothing of the old one means anything to it.
+  r = initWith('github:acme/tracker')
+  assert.equal(r.code, 0, r.out)
+  assert.deepEqual(readJson(path.join(install.dataRoot, 'rig.json')).tracker.acme, { kind: 'github', repo: 'acme/tracker' })
+})
+
 test('an org reaching Jira through its REST API opens and comments through it, never twg', () => {
   setTracker({ kind: 'jira', project: 'ABC', type: 'Story', via: 'rest', site: 'acme.atlassian.net' })
   fs.writeFileSync(jiraRestState, JSON.stringify({ issues: {} }))

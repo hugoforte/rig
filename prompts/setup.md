@@ -51,6 +51,9 @@ For a Jira org, also ask how rig should reach Jira; it is the org's `via` in rig
   holding both that `rig.local.json`'s `jira.keyFile` names. `--tracker org=jira+rest:KEY@site`.
   A site outside Atlassian Cloud (not `<name>.atlassian.net` or `<name>.jira.com`) gets the
   token only once each machine lists it in `rig.local.json`'s `jira.sites`.
+To switch an org that is set up already, run `rig init --tracker` again with the new way in
+(`org=jira+rest:KEY@site` or `org=jira+twg:KEY`): it keeps the org's type, fields, board and
+transitions. Name `+twg` to go back to twg, since a plain `jira:KEY` keeps the `via` already there.
 Never ask for a Linear key or a Jira token in chat: say where it goes and let the user put it
 there.
 For a Jira or Linear org, also ask whether rig should move its tickets (ADR 0007), and leave

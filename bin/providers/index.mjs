@@ -85,6 +85,12 @@ export const holdsTickets = config => !!(config && config.kind && config.kind !=
 // The prefix the org's tracker claims, for routing.
 export const claimOf = config => providerOf(config.kind)?.claims(config) ?? null
 
+// An org's tracker entry once `--tracker` has been given again: the flag's keys win, and the keys
+// it does not say (type, fields, board, transitions) are kept, so re-running `rig init` to change
+// the way in loses nothing. Another kind is another tracker, and nothing of the old entry means
+// anything to it, so it starts afresh.
+export const mergeTrackerEntry = (prev, parsed) => (prev && prev.kind === parsed.kind ? { ...prev, ...parsed } : parsed)
+
 // `--tracker org=github:owner/repo,org2=jira:PROJ,org3=linear:ABC,org4=none` -> the rig.json
 // shape. Each kind reads its own argument.
 export function parseTrackerFlag (spec) {

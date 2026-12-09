@@ -12,7 +12,7 @@ import { linearViaApi, linearInMemory, linearApiKey, linearKeyFile, postViaNode 
 import { jiraViaRest, jiraRestInMemory, jiraCredentials } from './jira-rest.mjs'
 import { keyFilePath, requestViaNode } from './http.mjs'
 import { trackerOfKey, untrackedKeys, isProjectKey, isGithubKey } from './trackers.mjs'
-import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag, transitionPath, describeTransitions, transitionProblems, movesWhen } from './providers/index.mjs'
+import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag, mergeTrackerEntry, transitionPath, describeTransitions, transitionProblems, movesWhen } from './providers/index.mjs'
 import { hostPorts, hostOf, hostProblem, hostMapProblems, hostMapReadable, webUrlOf, prFromUrl } from './hosts/index.mjs'
 import { worktrees, remotesInDirectory } from './worktrees.mjs'
 import { checkouts, unreadable, REAL_MACHINE, LOCK_STALE_MS } from './checkouts.mjs'
@@ -2442,7 +2442,8 @@ cmds.init = ({ flags }) => {
         const parsed = parseTrackerFlag(flags.tracker)
         const unknown = Object.keys(parsed).filter(o => !next.orgs.includes(o))
         if (unknown.length) die(`--tracker names orgs not in --orgs / rig.json: ${unknown.join(', ')}`)
-        next.tracker = { ...(next.tracker || {}), ...parsed }
+        const was = next.tracker || {}
+        next.tracker = { ...was, ...Object.fromEntries(Object.entries(parsed).map(([org, entry]) => [org, mergeTrackerEntry(was[org], entry)])) }
       }
       return next
     })
