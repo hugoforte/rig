@@ -52,7 +52,8 @@ not moved`): a person or the tracker's automation took it there. So is a ticket 
 path names, unless that state is a starting one (Jira's "new" category; Linear's triage, backlog
 or unstarted types), which walks the whole path. From a state on the path, each step is to the
 next named state, which the tracker must offer: rig never jumps past a state the org named. A
-path that names a state twice is a config problem.
+path that names a state twice is a config problem, and so is a path that passes through the
+state a later moment ends in, since a ticket already there would be moved back.
 
 **The workflow stays the org's.** rig holds no workflow of its own. The org writes the state
 names, and rig finds the transition to each state by its name among the transitions the tracker

@@ -139,3 +139,19 @@ test('transitionProblems: a path that names a state twice, as a cycle does, is r
   assert.deepEqual(transitionProblems({ transitions: { landed: ['To Do', 'In Progress', 'to do'] } }, 'acme', { can: true, label: 'Jira' }),
     ['tracker for acme has transitions.landed in rig.json that names "to do" twice: a path names each state once'])
 })
+
+test('transitionProblems: an earlier path that passes through a later moment\'s state is refused, since rig moves forward only', () => {
+  const contradicts = { transitions: { started: ['To Do', 'In Review', 'In Progress'], prOpened: 'In Review' } }
+  assert.deepEqual(transitionProblems(contradicts, 'acme', { can: true, label: 'Jira' }),
+    ['tracker for acme has transitions.started in rig.json that passes "In Review" before "In Progress", but transitions.prOpened, a later moment, ends in "In Review": an earlier path stops before a later moment\'s state'])
+  // Ending where a later moment ends, or passing a later path's earlier states, is forward.
+  assert.deepEqual(transitionProblems(MAP, 'acme', { can: true, label: 'Jira' }), [])
+  assert.deepEqual(transitionProblems({ transitions: { started: ['To Do', 'In Progress'], prOpened: ['In Progress', 'In Review'], landed: 'In Review' } }, 'acme', { can: true, label: 'Jira' }), [])
+})
+
+test('planTransition: a ticket in a later moment\'s state stays, even where an earlier path passes through it', () => {
+  const contradicts = { transitions: { started: ['To Do', 'In Review', 'In Progress'], prOpened: 'In Review' } }
+  assert.deepEqual(planTransition('PROJ-1', contradicts, 'started', { name: 'In Review', initial: false }),
+    { stays: 'PROJ-1 is past In Progress (In Review), not moved' })
+  assert.deepEqual(planTransition('PROJ-1', contradicts, 'started', { name: 'To Do', initial: true }), { remaining: ['In Review', 'In Progress'] })
+})

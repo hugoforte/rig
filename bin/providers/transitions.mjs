@@ -37,6 +37,22 @@ export function transitionProblems (config, org, { can, label }) {
       if (twice) problems.push(`tracker for ${org} has transitions.${moment} in rig.json that names "${twice}" twice: a path names each state once`)
     }
   }
+  if (problems.length) return problems
+  // rig moves forward only, so a path that passes through the state a later moment ends in would
+  // take a ticket already there backwards.
+  const valid = { transitions: map }
+  for (const [e, earlier] of MOMENTS.entries()) {
+    const path = transitionPath(valid, earlier)
+    if (!path) continue
+    for (const later of MOMENTS.slice(e + 1)) {
+      const target = transitionPath(valid, later)?.at(-1)
+      if (target === undefined) continue
+      const passed = path.slice(0, -1).find(s => same(s, target))
+      if (passed) {
+        problems.push(`tracker for ${org} has transitions.${earlier} in rig.json that passes "${passed}" before "${path.at(-1)}", but transitions.${later}, a later moment, ends in "${target}": an earlier path stops before a later moment's state`)
+      }
+    }
+  }
   return problems
 }
 
@@ -71,7 +87,8 @@ export function movesWhen (config) {
 // along a path the org named, so a ticket a person or the tracker's automation took further is
 // left where it is:
 // - in the path's last state: `{ already: true }`;
-// - in an earlier state of the path: `{ remaining }`, the states after it;
+// - in an earlier state of the path: `{ remaining }`, the states after it, unless a later moment
+//   ends in that state, which makes it past;
 // - on the path of this moment or a later one, at or past the target there, or on a later path
 //   that does not hold the target at all: `{ stays }`, the line that says it is past;
 // - in a state another mapped path names, before the target: `{ remaining }`, the whole path;
@@ -83,11 +100,17 @@ export function planTransition (key, config, moment, current) {
   const last = path.at(-1)
   const at = current.name
   if (same(at, last)) return { already: true }
-  const here = path.findIndex(s => same(s, at))
-  if (here >= 0) return { remaining: path.slice(here + 1) }
   const past = `${key} is past ${last} (${at}), not moved`
-  for (const later of MOMENTS.slice(MOMENTS.indexOf(moment) + 1)) {
-    const other = transitionPath(config, later)
+  const later = MOMENTS.slice(MOMENTS.indexOf(moment) + 1)
+  const here = path.findIndex(s => same(s, at))
+  if (here >= 0) {
+    // A map transitionProblems refuses can still be in rig.json: a ticket where a later moment
+    // ends stays, even though this path passes through it.
+    if (later.some(m => same(transitionPath(config, m)?.at(-1) ?? '', at))) return { stays: past }
+    return { remaining: path.slice(here + 1) }
+  }
+  for (const m of later) {
+    const other = transitionPath(config, m)
     if (!other) continue
     const i = other.findIndex(s => same(s, at))
     if (i < 0) continue
