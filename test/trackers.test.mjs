@@ -6,7 +6,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { trackerOfKey } from '../bin/trackers.mjs'
+import { trackerOfKey, untrackedKeys } from '../bin/trackers.mjs'
 import { makeInstall, readJson } from './harness.mjs'
 
 // ----------------------------------------------------------------- the routing
@@ -81,6 +81,41 @@ test('trackerOfKey: a key of neither shape is said to be so', () => {
   assert.match(r.reason, /neither PROJ-123 nor owner\/repo#n/)
 })
 
+// ----------------------------------------------------- keys no tracker holds
+
+const NOW = Date.parse('2026-12-09T12:00:00Z')
+const daysAgo = n => new Date(NOW - n * 86400000).toISOString()
+const untracked = (org, works, trackers = { me: { kind: 'none' } }, rootOrgs = ['me']) =>
+  untrackedKeys(org, { trackers, works, rootOrgs, now: NOW })
+
+test('untrackedKeys: counts open and recently closed works with a key nothing holds, naming one', () => {
+  const works = [
+    { orgs: ['me'], tickets: ['ABC-12'], closedAt: null },
+    { orgs: ['me'], tickets: ['ABC-13'], closedAt: daysAgo(10) },
+  ]
+  assert.deepEqual(untracked('me', works), { count: 2, example: 'ABC-12' })
+})
+
+test('untrackedKeys: a work closed more than 30 days ago is old news', () => {
+  assert.equal(untracked('me', [{ orgs: ['me'], tickets: ['ABC-12'], closedAt: daysAgo(31) }]), null)
+})
+
+test('untrackedKeys: an owner/repo#n key names its own place, so it is skipped', () => {
+  assert.equal(untracked('me', [{ orgs: ['me'], tickets: ['acme/billing#4'], closedAt: null }]), null)
+})
+
+test('untrackedKeys: a key another org of the root holds is skipped, as close would route it there', () => {
+  const trackers = { me: { kind: 'none' }, client: { kind: 'jira', project: 'CL' } }
+  assert.equal(untracked('me', [{ orgs: ['me'], tickets: ['CL-4'], closedAt: null }], trackers), null)
+})
+
+test('untrackedKeys: a work with no repo yet counts for every org of its root', () => {
+  const works = [{ orgs: [], tickets: ['ABC-1'], closedAt: null }]
+  const trackers = { me: { kind: 'none' }, other: { kind: 'none' } }
+  assert.deepEqual(untracked('other', works, trackers, ['me', 'other']), { count: 1, example: 'ABC-1' })
+  assert.equal(untracked('else', [{ orgs: ['me'], tickets: ['ABC-1'], closedAt: null }]), null, 'a work in another org does not count')
+})
+
 // ------------------------------------------------------------- end to end
 //
 // One installation, its tests in order. twg is missing throughout; Linear is the in-memory
@@ -130,6 +165,31 @@ test('doctor tells an org whose tracker is none, while its recent works carry ke
   const r = install.rig(['doctor'])
   assert.match(r.out, /! acme: tracker is none, but 1 work carries keys like ABC-1: set its tracker in rig\.json \(`rig prompt setup`\)/)
   assert.doesNotMatch(r.out, /acme: no tracker/)
+})
+
+test('doctor routes a key with the whole of rig.json, so a key a tracker of an org not in orgs holds is no warning', () => {
+  const file = path.join(install.dataRoot, 'rig.json')
+  const was = fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), tracker: { acme: { kind: 'none' }, client: { kind: 'jira', project: 'ABC' } } }, null, 2))
+  try {
+    const r = install.rig(['doctor'])
+    assert.doesNotMatch(r.out, /tracker is none/)
+  } finally {
+    fs.writeFileSync(file, was)
+  }
+})
+
+test('doctor counts a key a stage carries, not only the work\'s own', () => {
+  const file = path.join(install.dataRoot, 'work', 'quiet', 'work.json')
+  const was = fs.readFileSync(file, 'utf8')
+  const w = JSON.parse(was)
+  fs.writeFileSync(file, JSON.stringify({ ...w, tickets: [], stages: [...(w.stages || []), { branch: 'feat/quiet-two', tickets: ['ABC-2'] }] }, null, 2))
+  try {
+    const r = install.rig(['doctor'])
+    assert.match(r.out, /acme: tracker is none, but 1 work carries keys like ABC-2/)
+  } finally {
+    fs.writeFileSync(file, was)
+  }
 })
 
 test('an org tracking in Linear is told on close, through Linear, whatever the key looks like', () => {

@@ -228,8 +228,8 @@ function rootFindings (root, counted = new Set()) {
 //                     minus the two things rig keeps there itself
 //   mirrorRoot        { path, exists }
 //   dataRoots         one per root this installation configures, each
-//                     { name, path, split, exists, state, repoConfig, orgs, drafts,
-//                     catalogueFreshness }: `state` is `checkouts.describe()` and null when
+//                     { name, path, split, exists, state, repoConfig, orgs, trackers, drafts,
+//                     catalogueFreshness }: `trackers` rig.json's whole `tracker` map, `state` is `checkouts.describe()` and null when
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
 //                     `orgs` is [{ org, identity: { email, source }, tracker, provider,

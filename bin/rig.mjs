@@ -9,7 +9,7 @@ import { RigError, TrackerError } from './errors.mjs'
 import { githubViaGh, githubInMemory } from './github.mjs'
 import { twgViaCli, twgInMemory } from './jira.mjs'
 import { linearViaApi, linearInMemory, linearApiKey, linearKeyFile, postViaNode } from './linear.mjs'
-import { trackerOfKey, isProjectKey, isGithubKey } from './trackers.mjs'
+import { trackerOfKey, untrackedKeys, isProjectKey, isGithubKey } from './trackers.mjs'
 import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag } from './providers/index.mjs'
 import { worktrees, remotesOnGitHub, remotesInDirectory } from './worktrees.mjs'
 import { checkouts, unreadable, REAL_MACHINE, LOCK_STALE_MS } from './checkouts.mjs'
@@ -7195,13 +7195,9 @@ function doctorWork (cfg, id, root, roots) {
     throw e
   }
   const out = { id, closed: !!work.closedAt, contradictions: contradictions(work), folderMissing: false, strays: [], repos: [], holders }
-  // For the org whose tracker is none while its works carry keys: the work's orgs, the keys that
-  // route by org, and whether it is open or closed recently enough to be news.
-  out.ticketed = {
-    orgs: orgsOf(work),
-    keys: (work.tickets || []).filter(routesByOrg),
-    recent: !work.closedAt || Date.now() - Date.parse(work.closedAt) < RECENT_UNTRACKED_DAYS * 86400000,
-  }
+  // For the org whose tracker is none while its works carry keys (`untrackedKeys`): the work's
+  // orgs, every key it and its stages carry, and when it closed.
+  out.ticketed = { orgs: orgsOf(work), tickets: ticketsCarried(work), closedAt: work.closedAt || null }
   if (out.closed) return leftHere(cfg, work, roots) ? { ...out, leftover: stoppedOn(work) } : out
   out.contextDoc = contextDocFindings(work, root)
   const wd = workDir(cfg, id)
@@ -7251,6 +7247,8 @@ function doctorRoot (name, loc, hasGit) {
       const unknownKind = holdsTickets(tracker) && !provider ? tracker.kind : null
       return { org, identity: effectiveIdentity(cfg, org), tracker, provider, untracked: null, unknownKind }
     }),
+    // rig.json's whole `tracker` map, which routes a key as a close would.
+    trackers: cfg?.tracker || {},
     drafts: entries.filter(e => e.draft).map(e => e.repo),
     catalogueFreshness: cfg ? catalogueFreshness(root, entries, cfg.mirrorRoot, hasGit) : [],
   }
@@ -7265,19 +7263,6 @@ function doctorTracker (tracker) {
   return { label: p.label, via: p.via ?? null, can: Object.keys(p.can).filter(c => p.can[c]), check: p.check ? p.check() : null }
 }
 
-// How many of a root's works, open or closed in the last RECENT_UNTRACKED_DAYS, are in an org
-// with no tracker and carry a PREFIX-n key no tracker in that root's rig.json holds, and one
-// such key to name. Null when none do. A work with no repo yet is in every org of its root.
-const RECENT_UNTRACKED_DAYS = 30
-function untrackedKeys (org, trackers, works, rootOrgs) {
-  const keyed = works
-    .filter(w => w.ticketed?.recent)
-    .map(w => ({ ...w.ticketed, orgs: w.ticketed.orgs.length ? w.ticketed.orgs : rootOrgs }))
-    .filter(w => w.orgs.includes(org))
-    .map(w => w.keys.find(k => trackerOfKey(trackers, k, w.orgs).kind === 'none'))
-    .filter(Boolean)
-  return keyed.length ? { count: keyed.length, example: keyed[0] } : null
-}
 
 // How far each catalogue entry is behind the repo it describes: commits on that repo's default
 // branch since the entry's own last commit in the data root. `talks_to`, `setup` and `check` are
@@ -7436,9 +7421,10 @@ function doctorSnapshot () {
   const roots = doctorRootLocations(loc).map(root => doctorRoot(root.name, root.loc, hasGit))
   const disk = freeSpace(cfg.workRoot)
   const rootWorks = roots.map(r => (r.exists ? listWorkIds(r.path).map(id => doctorWork(cfg, id, r.path, loc.roots)) : []))
+  // Routed with the root's whole `tracker` map, as a close routes them, not only its orgs'.
   roots.forEach((r, i) => {
-    const trackers = Object.fromEntries(r.orgs.filter(o => o.tracker).map(o => [o.org, o.tracker]))
-    for (const o of r.orgs) if (!holdsTickets(o.tracker)) o.untracked = untrackedKeys(o.org, trackers, rootWorks[i], r.orgs.map(x => x.org))
+    const input = { trackers: r.trackers, works: rootWorks[i].map(w => w.ticketed).filter(Boolean), rootOrgs: r.orgs.map(o => o.org), now: current.machine.now() }
+    for (const o of r.orgs) if (!holdsTickets(o.tracker)) o.untracked = untrackedKeys(o.org, input)
   })
 
   return {

@@ -6,7 +6,7 @@
 // routed by its shape alone.
 //
 // How rig speaks to each kind of tracker is that kind's provider, in bin/providers/.
-import { ownersOf, claimOf } from './providers/index.mjs'
+import { ownersOf, claimOf, routesByOrg } from './providers/index.mjs'
 
 export { isProjectKey, isGithubKey } from './providers/keys.mjs'
 
@@ -49,4 +49,23 @@ export function trackerOfKey (trackers, key, orgs) {
   }
   const kept = orgs.length ? orgs.map(org => `${org}: ${trackers?.[org]?.kind || 'no tracker'}`).join(', ') : 'no org'
   return { kind: 'none', reason: `no tracker in rig.json holds it (${kept})` }
+}
+
+// How long after its close a work's keys are still news to `rig doctor`.
+export const RECENT_UNTRACKED_DAYS = 30
+
+// The works of one data root that are in `org` and carry a PREFIX-n key no tracker in that root's
+// rig.json holds, routed as a close would route it (`trackers` is the root's whole `tracker`
+// map): { count, example } with one such key to name, or null when none do. `works` are
+// [{ orgs, tickets, closedAt }], `tickets` every key the work and its stages carry; a work with
+// no repo yet is in every one of `rootOrgs`. A work closed more than RECENT_UNTRACKED_DAYS before
+// `now` (ms) is left out.
+export function untrackedKeys (org, { trackers, works, rootOrgs, now }) {
+  const recent = w => !w.closedAt || now - Date.parse(w.closedAt) < RECENT_UNTRACKED_DAYS * 86400000
+  const keyed = works.filter(recent)
+    .map(w => ({ tickets: w.tickets, orgs: w.orgs.length ? w.orgs : rootOrgs }))
+    .filter(w => w.orgs.includes(org))
+    .map(w => w.tickets.filter(routesByOrg).find(k => trackerOfKey(trackers, k, w.orgs).kind === 'none'))
+    .filter(Boolean)
+  return keyed.length ? { count: keyed.length, example: keyed[0] } : null
 }

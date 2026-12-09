@@ -187,6 +187,8 @@ test('an org whose tracker is none while its works carry keys is told to set one
   const f = only(found, /tracker is none/)
   assert.equal(f.says, 'acme: tracker is none, but 2 works carry keys like ABC-12: set its tracker in rig.json (`rig prompt setup`)')
   assert.equal(f.verdict, 'warn')
+  const one = doctorFindings(withOrgs(org({ kind: 'none' }, null, { count: 1, example: 'ABC-12' })))
+  assert.match(only(one, /tracker is none/).says, /but 1 work carries keys like ABC-12/)
 })
 
 test('an org whose tracker is none and whose works carry no keys is a quiet note', () => {
