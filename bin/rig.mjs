@@ -1561,7 +1561,8 @@ const mayLinkOn = (tracker, key) => {
 function trackerToCreateIn (cfg, orgFlag, fields = []) {
   const t = trackerFor(cfg, orgFlag)
   const tracker = trackerProviders()[t.kind]
-  if (!tracker?.can.create) die(`unknown tracker kind "${t.kind}" for ${t.org}`)
+  if (!tracker) die(`unknown tracker kind "${t.kind}" for ${t.org}`)
+  if (!tracker.can.create) die(`rig cannot create tickets in ${tracker.label}, the tracker for ${t.org} in rig.json`)
   const [problem] = tracker.configProblems(t, t.org, { create: true, fields })
   if (problem) die(problem)
   return { t, tracker }
