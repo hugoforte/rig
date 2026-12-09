@@ -215,6 +215,43 @@ test('a Linear tracker with no team refuses --ticket before the work is made', (
   assert.ok(!fs.existsSync(path.join(install.dataRoot, 'work', 'teamless')), 'no record left behind')
 })
 
+// What `tracker.<org>` lacks for a create, and what a create's own options get wrong, is refused
+// before the record exists, whatever the kind: a refusal after it leaves a half-made work.
+const refusedBeforeTheRecord = (id, tracker, refusal, args = []) => {
+  setTracker(tracker)
+  const r = install.rig(['new', id, '--title', 'Refused', '--ticket', ...args], { input: 'brief' })
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, refusal)
+  assert.ok(!fs.existsSync(path.join(install.dataRoot, 'work', id)), 'no record left behind')
+}
+
+test('a GitHub tracker with no repo refuses --ticket before the work is made', () => {
+  refusedBeforeTheRecord('repoless', { kind: 'github' }, /tracker for acme is GitHub but has no "repo" \(owner\/name\) in rig\.json/)
+})
+
+test('a Jira tracker with no project or no type refuses --ticket before the work is made', () => {
+  const missing = /tracker for acme is Jira but is missing "project" or "type" in rig\.json/
+  refusedBeforeTheRecord('typeless', { kind: 'jira', project: 'ABC' }, missing)
+  refusedBeforeTheRecord('projectless', { kind: 'jira', type: 'Story' }, missing)
+})
+
+test('an unknown tracker kind refuses --ticket before the work is made', () => {
+  refusedBeforeTheRecord('unknown-kind', { kind: 'paper' }, /unknown tracker kind "paper" for acme/)
+})
+
+test('a --ticket that will create nothing is ignored, however little the tracker has to create with', () => {
+  setTracker({ kind: 'github' })
+  let r = install.rig(['new', 'keyed', '--key', 'acme/app#3', '--title', 'Keyed', '--ticket'], { input: 'brief' })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /--ticket ignored: the work already has acme\/app#3/)
+  r = install.rig(['new', 'PROJ-12-thing', '--title', 'Key in the id', '--ticket'], { input: 'brief' })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /--ticket ignored: the work already has PROJ-12/)
+  r = install.rig(['new', 'keyed', '--ticket', '--dry-run'], { input: 'brief' })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /keyed already has a ticket \(acme\/app#3\) — nothing to preview/)
+})
+
 test('doctor names the key file that is missing, rather than asking for one', () => {
   setTracker({ kind: 'linear', team: 'ABC' })
   const missing = path.join(install.tmp, 'no-such', '.secrets.env')

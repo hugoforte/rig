@@ -2517,12 +2517,16 @@ cmds.new = ({ flags, positional }) => {
   // (DESIGN.md decision 146).
   const isParent = name => name.trim().toLowerCase() === 'parent'
   if (fieldOverrides.some(o => isParent(o.split('=')[0]))) die('--field parent is not a field rig sets — pass --parent <key> instead')
+  // A key in the id is the work's ticket as surely as one passed with --key.
+  const idKey = /^([A-Z][A-Z0-9]+-\d+)/.exec(id)?.[1] ?? ''
   if (flags.ticket) {
     const t = trackerFor(cfg, flags.org)
     if (Object.keys(t.fields || {}).some(isParent)) {
       die(`"parent" in ${t.org}'s rig.json fields is not a field rig sets — remove it, and pass --parent <key> to rig new`)
     }
-    trackerToCreateIn(cfg, flags.org)
+    // Only where a ticket will be created: a work that already has one ignores --ticket below,
+    // and a dry run is checked by the preview, after it knows whether the work has one.
+    if (!dryRun && !keys.length && !idKey) trackerToCreateIn(cfg, flags.org)
   }
   // The ticket decision must be explicit whenever it could matter (DESIGN direction:
   // "gates, not stages"). A data root with no live tracker anywhere has no decision to make.
@@ -2572,7 +2576,6 @@ cmds.new = ({ flags, positional }) => {
   }
   const title = flags.title || fetched?.title || ''
 
-  const idKey = /^([A-Z][A-Z0-9]+-\d+)/.exec(id)?.[1] ?? ''
   // Only a PROJ-123 key goes in the branch name. GitHub keys carry `#` and `/`, and the
   // PR body names those instead: `Fixes` where its merge is the work landing (`closedByPr`),
   // and otherwise `Tickets:` on each PR whose readers can read the ticket (`ticketOffPr`).
