@@ -51,14 +51,20 @@ const check = (label, good, detail = {}) =>
     ? ok(label, detail.ok)
     : warn(`${label}${detail.bad ? ` — ${detail.bad}` : ''}`, { counts: detail.counts ?? true })
 
+// The tool the host's own `gh authenticated` line checks.
+const HOST_TOOL = 'gh'
+
 // What an org's tracker is, what rig can do in it, and whether the tool or key rig reaches it
 // through is here. An org with no tracker says so, and warns when its works carry keys anyway:
 // those keys are told nowhere, and the tracker is what rig.json forgot.
-function trackerFindings (o) {
+// A failing tool counts once per run, in `counted`, however many orgs and roots name it; gh is
+// the host's line, already said above, so an org tracking through it adds only its tracker line.
+// An unknown kind counts: rig can do nothing in a tracker it does not know.
+function trackerFindings (o, counted) {
   const t = o.tracker
   const p = o.provider
+  if (o.unknownKind) return [warn(`${o.org}: tracker kind "${o.unknownKind}" is not one rig knows: set its tracker in rig.json (\`rig prompt setup\`)`)]
   if (!p) {
-    if (t?.kind && t.kind !== 'none') return [warn(`${o.org}: tracker kind "${t.kind}" is not one rig knows: set its tracker in rig.json (\`rig prompt setup\`)`)]
     const u = o.untracked
     if (u?.count) {
       return [warn(`${o.org}: tracker is none, but ${u.count} work${u.count === 1 ? '' : 's'} carr${u.count === 1 ? 'ies' : 'y'} keys like ${u.example}: set its tracker in rig.json (\`rig prompt setup\`)`, { counts: false })]
@@ -68,7 +74,12 @@ function trackerFindings (o) {
   const place = [t.repo, t.project, t.team].filter(Boolean).join(' ')
   const out = [note(`${o.org}: tracker ${p.label}${place ? ` ${place}` : ''}${p.via ? ` via ${p.via}` : ''}, can: ${p.can.join(', ') || 'nothing'}`)]
   const c = p.check
-  if (c) out.push(c.ok ? ok(`${o.org}: ${c.line}`) : warn(`${o.org}: ${c.line}: ${c.fix}`))
+  if (!c || c.tool === HOST_TOOL) return out
+  if (c.ok) out.push(ok(`${o.org}: ${c.line}`))
+  else {
+    out.push(warn(`${o.org}: ${c.line}: ${c.fix}`, { counts: !counted.has(c.tool) }))
+    counted.add(c.tool)
+  }
   return out
 }
 
@@ -76,7 +87,7 @@ function trackerFindings (o) {
 // and the catalogue in it. Every check here is answerable from that root alone, which is what
 // makes repeating it per root the right shape — and what leaves the two work-root checks out,
 // since the work root is shared and no single root can answer for it.
-function rootFindings (root) {
+function rootFindings (root, counted = new Set()) {
   const out = []
   out.push(check('data root', !!(root.split && root.exists), {
     ok: root.path,
@@ -155,7 +166,7 @@ function rootFindings (root) {
         bad: 'git has no user.email to commit with',
       }))
     }
-    out.push(...trackerFindings(o))
+    out.push(...trackerFindings(o, counted))
   }
 
   // A draft entry is an invitation to correct the catalogue while the repo is still loaded in
@@ -222,7 +233,8 @@ function rootFindings (root) {
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
 //                     `orgs` is [{ org, identity: { email, source }, tracker, provider,
-//                     untracked }]: `provider` { label, via, can, check } for a tracker rig
+//                     untracked, unknownKind }]: `unknownKind` the kind rig.json names when
+//                     no provider has it, else null; `provider` { label, via, can, check } for a tracker rig
 //                     knows, `can` the names of what it can do and `check` its provider's
 //                     { ok, line, fix } or null, asked once per kind however many orgs share
 //                     it; `untracked` { count, example } for an org with no tracker, the works
@@ -317,8 +329,9 @@ export function doctorFindings (snap = {}) {
   // single-root installation has never had to say which, and every line it prints would grow
   // a word for nothing — the rule `rig update` labels its roots by.
   const roots = snap.dataRoots || []
+  const counted = new Set()
   for (const root of roots) {
-    for (const finding of rootFindings(root)) {
+    for (const finding of rootFindings(root, counted)) {
       out.push(roots.length > 1 ? { ...finding, says: `${root.name}: ${finding.says}` } : finding)
     }
   }

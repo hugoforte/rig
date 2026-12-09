@@ -188,7 +188,7 @@ test('doctor names a missing Linear API key when an org tracks in Linear', () =>
   setLinear({ ...state, present: false })
   const r = install.rig(['doctor'])
   setLinear(state)
-  assert.match(r.out, /acme: tracker Linear ABC via the Linear API, can: fetch, create, comment/)
+  assert.match(r.out, /acme: tracker Linear ABC via the Linear API, can: fetch, create, comment\n/)
   assert.match(r.out, /! acme: no Linear API key: set LINEAR_API_KEY, or name a dotenv file holding LINEAR_API_KEY=… in rig\.local\.json's linear\.keyFile \(a secrets tool on this machine may place that file for you\)/)
   assert.doesNotMatch(r.out, /twg/, 'no org tracks in Jira, so twg is not asked about')
   assert.doesNotMatch(r.out, /tracker is none/, 'an org with a tracker is not told to set one')
@@ -317,7 +317,7 @@ test('doctor still reports on a machine with two data roots and none current, on
 test('doctor says twg is missing when an org tracks in Jira, and how to fix it', () => {
   setTracker({ kind: 'jira', project: 'ABC' })
   const r = install.rig(['doctor'])
-  assert.match(r.out, /acme: tracker Jira ABC via twg, can: fetch, create, comment/)
+  assert.match(r.out, /acme: tracker Jira ABC via twg, can: fetch, create, comment, fields, parent\n/)
   assert.match(r.out, /! acme: twg not found on PATH: install twg: Jira ticket creation, fetch and write-back need it/)
 })
 

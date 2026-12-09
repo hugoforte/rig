@@ -284,3 +284,9 @@ test('bin/rig.mjs names no tracker kind and calls no tracker adapter directly', 
   const hits = source.split('\n').flatMap((line, i) => banned.some(re => re.test(line)) ? [`${i + 1}: ${line.trim()}`] : [])
   assert.deepEqual(hits, [], 'tracker knowledge belongs in bin/providers/ (docs/adr/0006-providers-are-ports.md)')
 })
+
+test('bin/doctor.mjs names no tracker kind, none included: the snapshot carries what each kind means', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'bin', 'doctor.mjs'), 'utf8')
+  const hits = source.split('\n').flatMap((line, i) => /['"`](github|jira|linear|none)['"`]/.test(line) ? [`${i + 1}: ${line.trim()}`] : [])
+  assert.deepEqual(hits, [])
+})

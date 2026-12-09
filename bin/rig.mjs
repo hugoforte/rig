@@ -7247,7 +7247,9 @@ function doctorRoot (name, loc, hasGit) {
     },
     orgs: (cfg?.orgs ?? []).map(org => {
       const tracker = cfg.tracker?.[org] || null
-      return { org, identity: effectiveIdentity(cfg, org), tracker, provider: doctorTracker(tracker), untracked: null }
+      const provider = doctorTracker(tracker)
+      const unknownKind = holdsTickets(tracker) && !provider ? tracker.kind : null
+      return { org, identity: effectiveIdentity(cfg, org), tracker, provider, untracked: null, unknownKind }
     }),
     drafts: entries.filter(e => e.draft).map(e => e.repo),
     catalogueFreshness: cfg ? catalogueFreshness(root, entries, cfg.mirrorRoot, hasGit) : [],
@@ -7255,12 +7257,12 @@ function doctorRoot (name, loc, hasGit) {
 }
 
 // An org's tracker as doctor says it: its provider's label, the tool it goes through, what rig
-// can do there, and the provider's check, which each provider answers once per run.
-const TRACKER_ACTS = ['fetch', 'create', 'comment', 'close', 'transition']
+// can do there (every `can` it declares true, in its order), and the provider's check, which
+// each provider answers once per run.
 function doctorTracker (tracker) {
-  const p = holdsTickets(tracker) ? trackerProviders()[tracker.kind] : null
+  const p = holdsTickets(tracker) && Object.hasOwn(trackerProviders(), tracker.kind) ? trackerProviders()[tracker.kind] : null
   if (!p) return null
-  return { label: p.label, via: p.via ?? null, can: TRACKER_ACTS.filter(c => p.can[c]), check: p.check ? p.check() : null }
+  return { label: p.label, via: p.via ?? null, can: Object.keys(p.can).filter(c => p.can[c]), check: p.check ? p.check() : null }
 }
 
 // How many of a root's works, open or closed in the last RECENT_UNTRACKED_DAYS, are in an org
