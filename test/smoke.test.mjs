@@ -870,6 +870,25 @@ test('dash renders the captured payload, and writes nothing into the data root',
   assert.ok(!fs.existsSync(path.join(dataRoot, 'dash.html')), 'and nothing was written into it')
 })
 
+test('dash --from reads a capture an older rig wrote in GitHub\'s words as it reads one in rig\'s', () => {
+  const now = rig(['list', '--json']).stdout
+  const prs = JSON.parse(now).works.flatMap(w => w.repos.map(r => r.pr).filter(Boolean))
+  assert.ok(prs.some(p => p.state === 'merged'), 'the capture has a landed work to lose')
+  // What a rig from before decision 244 wrote: the same payload, its PR states in GitHub's words.
+  const old = now.replace(/"state": "(open|merged|closed)"/g, (_, s) => `"state": "${s.toUpperCase()}"`)
+  assert.notEqual(old, now)
+  const render = (name, text) => {
+    const captured = path.join(tmp, name)
+    fs.writeFileSync(captured, text)
+    const r = rig(['dash', '--from', captured, '--no-open'])
+    assert.equal(r.code, 0, r.out)
+    return fs.readFileSync(/dashboard at (.+)$/m.exec(strip(r.out))[1].trim(), 'utf8')
+  }
+  const fresh = render('payload-now.json', now)
+  assert.match(fresh, /What landed/)
+  assert.equal(render('payload-old.json', old), fresh)
+})
+
 test('dash --quick looks nothing up, and still renders what is recorded', () => {
   // The flag was parsed and then never read, so the only symptom was a page that took as
   // long as the live one. With gh gone, a dash that reaches for it cannot quietly succeed.

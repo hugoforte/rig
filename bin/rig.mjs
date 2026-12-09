@@ -22,7 +22,7 @@ import { MAJOR, FORMAT_STAMP, dataMajor, stampUnreadable, pendingMigrations, wri
 import { REFRESH_COMMAND, skipReason, dueForRefresh, staleLine, announces } from './freshness.mjs'
 import { impact, unattached, earlierWorks, EARLIER_CAP } from './catalog-graph.mjs'
 import { releaseMark, BRANCH_PREFIXES, bumpFor, releasesByBump } from './release.mjs'
-import { renderDash } from './dash.mjs'
+import { renderDash, fromCapture } from './dash.mjs'
 import { workState } from './workstate.mjs'
 import { phaseOf, phaseLabel, statusLine, gatesOf, contradictions, STOPPABLE, STOP_WORDS } from './phase.mjs'
 import { nextFor } from './next.mjs'
@@ -3956,7 +3956,7 @@ cmds.dash = ({ flags }) => {
   let payload
   if (!from) payload = listPayload(config(), !flags.quick)
   else if (!exists(from)) die(`no such payload file: ${from}`)
-  else try { payload = readJson(from) } catch (e) { die(`${from} is not a rig payload: ${e.message}`) }
+  else try { payload = fromCapture(readJson(from)) } catch (e) { die(`${from} is not a rig payload: ${e.message}`) }
 
   // A directory of rig's own under the temp root, so the filename can stay stable — a
   // browser tab reloads onto the new page — without writing to a name anyone else could have

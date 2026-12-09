@@ -17,7 +17,39 @@
 // Zero dependencies holds here too: no chart library, no CDN, no script tag. Bars are divs
 // with a width. The page has to open from a file:// URL on a machine with no network.
 
+import { PR_STATE_WORDS, CHECKS_WORDS } from './hosts/github.mjs'
+
 const HOUR = 3600000
+
+// ---------------------------------------------------------------- captures
+
+// A payload `rig dash --from` reads, with every PR state in rig's words. A capture is a file
+// (`rig list --json > x.json`), and one an older rig wrote says GitHub's words, upper case, since
+// rig took its own only at decision 244, when the only host was GitHub. So this, and nothing else,
+// reads both: a word that is already rig's stays, and GitHub's becomes rig's.
+const inRigWords = (table, said) => table[said] ?? said
+function prInRigWords (pr) {
+  if (!pr || typeof pr !== 'object') return pr
+  const out = { ...pr }
+  if ('state' in out) out.state = inRigWords(PR_STATE_WORDS, out.state)
+  if ('checks' in out) out.checks = inRigWords(CHECKS_WORDS, out.checks)
+  return out
+}
+
+export function fromCapture (payload) {
+  if (!payload || !Array.isArray(payload.works)) return payload
+  return {
+    ...payload,
+    works: payload.works.map(w => ({
+      ...w,
+      repos: (w.repos || []).map(r => ({
+        ...r,
+        ...('pr' in r ? { pr: prInRigWords(r.pr) } : {}),
+        ...(Array.isArray(r.branches) ? { branches: r.branches.map(b => ('pr' in b ? { ...b, pr: prInRigWords(b.pr) } : b)) } : {}),
+      })),
+    })),
+  }
+}
 
 // ---------------------------------------------------------------- statistics
 
