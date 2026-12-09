@@ -1,0 +1,91 @@
+# 0006: Providers are ports
+
+## Status
+
+Accepted, 2026-12-09. Amends ADR 0001's "Not configurable" paragraph: the Jira client stays
+`twg`, but Jira is now one provider behind a port that every tracker implements, and an org will
+be able to choose the Jira adapter in a later stage. Follows the architecture review in
+[docs/architecture/review.md](../architecture/review.md), suggestions 1 and 3.
+
+## Context
+
+rig talks to three trackers: GitHub Issues, Jira through `twg` (ADR 0001), and Linear through its
+GraphQL API (DESIGN.md decision 232). `bin/trackers.mjs` routed a key to its tracker and gave each
+kind a small provider object, but only for comment, close and fetch. Everything else a tracker
+does branched on the kind inside `bin/rig.mjs`: creating a ticket and its dry run, Jira field
+resolution, the `--tracker` flag syntax, the config checks of `rig new --ticket`, the presence
+checks in `rig init` and `rig doctor`, and the key parsing in the close, stage and reopen
+write-backs. A new tracker cost about a dozen edits in `bin/rig.mjs`, and what a tracker can do
+was spread across the code rather than declared. One flag carried a hidden meaning: `closes: true`
+was read as "is GitHub", and the write-backs split `owner/repo` out of the key to decide whether a
+body may link the context doc, so a second tracker that closes tickets would have broken there.
+
+rig's principle is to wait for the third case before naming a pattern (DESIGN.md's
+"Principles"). ADR 0001 held off a seam for Jira because the only second adapter was the
+in-memory test double. For trackers the third case has now arrived: GitHub, Jira and Linear all
+exist, and all three are in use.
+
+## Decision
+
+**Each tracker is a provider module implementing one port.** `bin/providers/` holds one module
+per kind rig.json can name (`github.mjs`, `jira.mjs`, `linear.mjs`, `none.mjs`) and the registry
+(`index.mjs`). Each module exports `make({ adapter })`, a factory over a getter for its adapter
+in `bin/github.mjs`, `bin/jira.mjs` or `bin/linear.mjs`, so an adapter is still only made for a
+tracker some ticket is in, and `RIG_FAKE_*` still swaps in the in-memory adapters. The port:
+
+- `kind`, `label`, and `can`: `{ fetch, create, comment, close, transition, fields, parent }`,
+  what the tracker supports, declared rather than inferred from the kind. `transition` is false
+  for every tracker today.
+- `footer`: the line a comment ends with where rig does not close the ticket.
+- `flagUsage` and `parseFlag(org, arg)`: the tracker's part of `rig init --tracker`.
+- `configProblems(config, org, { create })`: what `tracker.<org>` lacks, as sentences.
+- `claims(config)`, `owns(key)`, `placeOf(key)`: the routing facts. A key a provider owns is
+  either placed by the prefix an org's config claims (`PROJ-123`) or names its own place
+  (`owner/repo#n`).
+- `linkScope(key)`: the place whose visibility decides whether a body may link the context doc,
+  or null where the link is always written. This replaces every `key.split('#')` in the
+  write-backs.
+- `previewCreate`, `prepareCreate`, `create`: what `--dry-run` prints, the create with every
+  lookup made and nothing written until it is sent, and the new key.
+- `fetch`, `comment`, `close`, where `can` says so; `check()` and `checkLine()` for the presence
+  checks of `rig init` and `rig doctor`.
+
+**No tracker kind is named outside `bin/providers/`.** `bin/rig.mjs` asks the provider, and a test
+reads `bin/rig.mjs` and fails on a kind comparison, a key split or a direct tracker adapter call.
+`bin/trackers.mjs` keeps `trackerOfKey`, which routes by what the providers answer.
+
+**Providers return data and throw; printing stays in `bin/rig.mjs`.** A provider throws
+`TrackerError` for a tracker reason, which a caller may degrade to a warning, and `RigError` for a
+refusal in rig's own words. Lines to show, such as a dry run's, are returned as data. The ticket
+body's shape and the decision whether a link may be written stay in `bin/rig.mjs` and are passed
+in, so every tracker's ticket has one shape.
+
+**One contract, run against every adapter.** `test/tracker-contract.mjs` holds the cases every
+provider passes. Each provider runs them over its in-memory adapter and over its real adapter fed
+canned answers of the real tool's shape, so a fake that drifts from the adapter it stands in for
+fails on the pull request that drifts it.
+
+**Plugins loaded from outside the tool are rejected.** A provider module read from a data root or
+a path would make a synced data root carry code that runs on every machine that syncs it, a
+supply-chain risk rig does not have today. In-tree providers keep one test suite and one release.
+If a tracker ever needs to live outside the public repo, the external-command protocol in the
+review is the safer route, and needs its own decision.
+
+**An org will choose the Jira adapter.** A `via` key on `tracker.<org>` selecting the adapter a
+provider stands on is planned for a later stage. Until it lands, Jira is reached only through
+`twg`, as ADR 0001 says.
+
+## Consequences
+
+- A new tracker is one module in `bin/providers/`, its adapter, and a run of the contract suite,
+  rather than edits across `bin/rig.mjs`.
+- `closes` is gone. A tracker that closes tickets but has no `owner/repo` keys now works in the
+  write-backs, since the link decision asks `linkScope`, not the key's shape.
+- Behavior is unchanged with one exception: `rig new --ticket` asks every tracker's create
+  problems (GitHub's missing `repo`, Jira's missing `project` or `type`) before the record is
+  made, as it already did for Linear's missing `team`, so a gap in rig.json no longer leaves a
+  half-made work behind. The messages are the same.
+- `rig doctor`'s output lines are still written in `bin/doctor.mjs`; only the facts behind them
+  come from the providers. Moving those lines, validating `tracker.<org>` when rig.json loads,
+  the capability line per org, and opt-in transitions are later stages of the review's
+  migration path.

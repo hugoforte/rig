@@ -56,6 +56,10 @@ _Avoid_: issue, story, work item (those are tracker-specific names for the same 
 A ticket's identifier: `PROJ-42` for Jira and Linear alike, `owner/repo#7` for GitHub. The `PROJ-42` shape says nothing about which tracker holds it; the org's tracker does. Only that shape goes in a branch name.
 _Avoid_: ticket number, id
 
+**Provider**:
+The module that speaks for one kind of tracker, behind the one port every tracker implements (`bin/providers/`, ADR 0006). It declares what the tracker can do (`can`) and does it over its adapter; nothing outside it names the kind.
+_Avoid_: plugin, integration, driver
+
 **Declined ticket**:
 The recorded decision that a work in a tracked org deliberately has no ticket. Distinct from a work whose tickets are merely absent.
 _Avoid_: ticketless, none

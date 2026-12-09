@@ -7,9 +7,10 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { RigError, TrackerError } from './errors.mjs'
 import { githubViaGh, githubInMemory } from './github.mjs'
-import { twgViaCli, twgInMemory, fieldValue } from './jira.mjs'
+import { twgViaCli, twgInMemory } from './jira.mjs'
 import { linearViaApi, linearInMemory, linearApiKey, linearKeyFile, postViaNode } from './linear.mjs'
-import { trackerOfKey, providers, isProjectKey, isGithubKey } from './trackers.mjs'
+import { trackerOfKey, isProjectKey, isGithubKey } from './trackers.mjs'
+import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag } from './providers/index.mjs'
 import { worktrees, remotesOnGitHub, remotesInDirectory } from './worktrees.mjs'
 import { checkouts, unreadable, REAL_MACHINE, LOCK_STALE_MS } from './checkouts.mjs'
 import { NO_PROMPT_ENV, signIn } from './remote-env.mjs'
@@ -508,8 +509,14 @@ const github = () => current.github.get()
 const jira = () => current.jira.get()
 const linear = () => current.linear.get()
 const persistFakeTrackers = () => { current.github.persist(); current.jira.persist(); current.linear.persist() }
-// One provider per kind of tracker, over the adapters above (bin/trackers.mjs).
-const trackerProviders = () => (current.providers ??= providers({ github, jira, linear }))
+// One provider per kind of tracker, by kind, over the adapters above (bin/providers/).
+const trackerProviders = () => (current.providers ??= providerRegistry({ github, jira, linear }))
+// Each tracker with a check of its own (its tool on PATH, its key) among the kinds `configs`
+// name, checked: `{ tracker, result }`, for the places that ask before any call is made.
+function trackerChecks (configs) {
+  const kinds = new Set(configs.map(t => t?.kind))
+  return Object.values(trackerProviders()).filter(p => p.check && kinds.has(p.kind)).map(tracker => ({ tracker, result: tracker.check() }))
+}
 
 // The Linear API key, read at the call that needs it: from LINEAR_API_KEY, else the dotenv file
 // the machine half's `linear.keyFile` names. Read off the machine file itself, which needs no
@@ -519,14 +526,6 @@ function linearKeyOfRun () {
   const keyFile = linearKeyFile(readMachine({ localFile })?.linear?.keyFile,
     { home: env().USERPROFILE || env().HOME || os.homedir(), dir: path.dirname(localFile) })
   return linearApiKey({ env: env(), keyFile, readFile: f => fs.readFileSync(f, 'utf8') })
-}
-// Whether a Linear call would have a key, and why not, for the two places that ask before any
-// call is made.
-function linearKeyState () {
-  try { return { present: linear().present() } } catch (e) {
-    if (e instanceof TrackerError) return { present: false, problem: e.message }
-    throw e
-  }
 }
 // A declaration, not a const: the first invocation is made before this line is reached.
 function linearViaNode ({ exec }) { return linearViaApi({ post: postViaNode(exec), apiKey: linearKeyOfRun }) }
@@ -1366,7 +1365,7 @@ function copySecrets (cfg, repo, dest) {
 
 // Which org's tracker a new work belongs to: --org, else the only org that has one.
 function trackerFor (cfg, orgFlag) {
-  const live = ([org, t]) => t && t.kind && t.kind !== 'none' ? { org, ...t } : null
+  const live = ([org, t]) => holdsTickets(t) ? { org, ...t } : null
   if (orgFlag) {
     return live([orgFlag, cfg.tracker?.[orgFlag]]) ||
       die(`no tracker configured for org "${orgFlag}" in rig.json`)
@@ -1379,8 +1378,7 @@ function trackerFor (cfg, orgFlag) {
 
 // Does any org have a tracker that can actually hold a ticket? If none do, a work has
 // no way to get one, so the ticket-decision gate at `rig new` does not apply.
-const anyTrackerConfigured = cfg =>
-  Object.values(cfg.tracker || {}).some(t => t && t.kind && t.kind !== 'none')
+const anyTrackerConfigured = cfg => Object.values(cfg.tracker || {}).some(holdsTickets)
 
 // The orgs a work's tickets are read against: its repos' orgs, or every org in the data root
 // while it has no repo.
@@ -1518,7 +1516,8 @@ function linkOrSay (spec) {
 function ticketOffPr (cfg, work, key, spec) {
   const owner = spec.split('/')[0].toLowerCase()
   const unsaid = s => ({ why: `GitHub would not say how visible ${s} is`, unknown: true })
-  if (!isGithubKey(key)) {
+  const repo = placeOfKey(key)
+  if (!repo) {
     const here = visibilityOf(spec)
     if (!here) return unsaid(spec)
     if (here !== 'private') return { why: 'its tracker is not GitHub, so the PR\'s readers may not be its readers' }
@@ -1526,7 +1525,6 @@ function ticketOffPr (cfg, work, key, spec) {
     if (!org) return { why: 'rig cannot tell which org\'s tracker holds it' }
     return org.toLowerCase() === owner ? null : { why: `its tracker is ${org}'s, not ${spec.split('/')[0]}'s` }
   }
-  const repo = key.split('#')[0]
   if (repo.toLowerCase() === spec.toLowerCase()) return null
   const there = visibilityOf(repo)
   if (there === 'public') return null
@@ -1540,194 +1538,55 @@ function ticketOffPr (cfg, work, key, spec) {
 // The context-doc line and the blank line above it, as lines to spread into a body.
 const contextDocLines = (id, link) => (link ? ['', `Context doc: ${contextDocRef(id)}`] : [])
 
-// Resolves an org's `tracker.<org>.fields` (rig.json, e.g. `{ assignee: "me", sprint:
-// "active", story_points: 3, components: ["Payments"] }`), merged with `--field
-// name=value` overrides, into what `twg jira workitem create --field` wants: a
-// usable id for every name. Custom field and allowed-value ids are discovered through
-// `field create-metadata`, never hardcoded — see docs/adr/0001-jira-via-twg.md for the
-// KTLO ids that must never be pasted in here as a shortcut. System fields are the one
-// thing rig knows by heart (JIRA_SYSTEM_FIELDS): their ids are Jira's, not a site's.
-// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins.
-function mergeFieldOverrides (configuredFields, overrides) {
-  const configured = { ...configuredFields }
-  for (const o of overrides || []) {
-    const eq = o.indexOf('=')
-    if (eq < 1) die(`--field wants name=value, got "${o}"`)
-    configured[o.slice(0, eq)] = o.slice(eq + 1)
-  }
-  return configured
-}
-
-// `sprint: "active"` (rig.json) resolved through the org's board to a real sprint id.
-// Any other `sprint` value (or none) passes through unchanged.
-function resolveActiveSprint (jiraClient, t, sprint) {
-  if (sprint !== 'active') return sprint
-  if (!t.board) die(`tracker for ${t.org} has fields.sprint "active" but no "board" in rig.json`)
-  const id = jiraClient.activeSprintId(t.board)
-  return id ?? die(`no active sprint on board ${t.board} (${t.org})`)
-}
-
-// Fixed vocabulary -> a field's human name in Jira; anything else is looked up by that
-// name directly. A bare `customfield_*` key never reaches this — it passes straight
-// through in resolveJiraFields.
-const NAMED_JIRA_FIELDS = { sprint: 'Sprint', story_points: 'Story Points', components: 'Components' }
-
-// Jira's system fields, spelled as Jira's own ids — for these the id *is* the name, and it
-// is the same on every site. They are a fixed list rather than a discovery because
-// `field create-metadata` returns **custom fields only**: for KTLO/Story it answers 31
-// entries, every one a `customfield_*`, and no system field at all (hugoforte/rig#45). So
-// there is nothing to discover them from, and a configured `components` used to die on a
-// field that plainly exists on the create screen. Extending the list is a one-line change
-// when an org needs one; guessing at unknown names is not (see the die below).
-const JIRA_SYSTEM_FIELDS = ['components', 'labels', 'priority', 'versions', 'fixVersions']
-
-// rig.json's vocabulary is snake_case (`story_points`), Jira's is camelCase, so
-// `fix_versions` and `fixVersions` are one field.
-const systemFieldId = key => JIRA_SYSTEM_FIELDS.find(id => id.toLowerCase() === key.replace(/_/g, '').toLowerCase())
-
-// Component names -> their ids, against whatever list of allowed values applies. A name
-// that matches nothing dies here — passing it through would let a typo or a
-// renamed/removed component reach `twg` unresolved (ADR-0001: fail loudly, don't guess).
-function resolveComponentIds (allowed, label, where, value) {
-  return (Array.isArray(value) ? value : [value]).map(n => {
-    const match = allowed.find(a => a.name.toLowerCase() === String(n).toLowerCase() || a.id === String(n))
-    return match ? match.id :
-      die(`"${n}" is not a value for "${label}" (${where}) — known: ${allowed.map(a => a.name).join(', ') || 'none'}`)
-  })
-}
-
-// `key`/`value` from `t.fields` (rig.json), translated to the id `twg` wants — a
-// `customfield_*` for a custom field, Jira's own name for a system one — and a Jira-ready
-// value: `components` resolves each name to an id. Both lookups are fetched at most once
-// per create and cached in `cache`.
-function resolveJiraField (jiraClient, t, cache, key, value) {
-  const name = NAMED_JIRA_FIELDS[key] || key
-  const where = `${t.project}/${t.type}`
-  cache.metadata ??= jiraClient.fieldMetadata(t.project, t.type)
-  // create-metadata wins over JIRA_SYSTEM_FIELDS when both know the name: its entry is
-  // this project and type's own — the real id and the real allowed values — where the
-  // system list is only rig's site-independent fallback for what that endpoint omits.
-  const field = cache.metadata.find(f => f.name.toLowerCase() === name.toLowerCase())
-  if (field) {
-    return { id: field.id, value: key === 'components' ? resolveComponentIds(field.allowedValues, field.name, where, value) : value }
-  }
-  const systemId = systemFieldId(key) ||
-    die(`no field named "${name}" for ${where} — check rig.json or the name in Jira`)
-  if (systemId !== 'components') return { id: systemId, value }
-  // Allowed values for a system Components field are the project's components, since
-  // create-metadata never carried the field to carry them.
-  cache.components ??= jiraClient.projectComponents(t.project)
-  return { id: systemId, value: resolveComponentIds(cache.components, name, t.project, value) }
-}
-
-// Resolves an org's Jira create defaults (rig.json `tracker.<org>.fields`, `--field`
-// overrides applied on top) to `{ assignee, fields }`: `fields` maps field ids —
-// `customfield_*`, or a system field's own Jira name — to the values `twg jira workitem
-// create --field` wants. A single-value field takes a scalar in rig.json: a one-item list
-// reaches twg as a list (DESIGN.md decision 147).
-function resolveJiraFields (jiraClient, t, overrides) {
-  const configured = mergeFieldOverrides(t.fields, overrides)
-  configured.sprint = resolveActiveSprint(jiraClient, t, configured.sprint)
-
-  let assignee
-  const fields = {}
-  const cache = {}   // field metadata and components, each fetched at most once
-  for (const [key, value] of Object.entries(configured)) {
-    if (value === null || value === undefined) continue
-    if (key === 'assignee') { assignee = value; continue }
-    if (/^customfield_/.test(key)) { fields[key] = value; continue }
-    const { id, value: resolved } = resolveJiraField(jiraClient, t, cache, key, value)
-    fields[id] = resolved
-  }
-  return { assignee, fields }
-}
-
 // A ticket body: the prose, then where the design lives, then what opened it. One shape
-// for both trackers — the context reference is `contextDocRef`'s and nobody invents a
+// for every tracker: the context reference is `contextDocRef`'s and nobody invents a
 // second format (hugoforte/rig#54). `link` is false where the ticket is more visible than
-// the data root (`mayLink`); a Jira ticket always has it.
+// the data root (`mayLink`); a Jira or Linear ticket always has it.
 const ticketBody = (work, prose, { link }) => [
   prose, ...(link ? ['', `The design lives in the work record: ${contextDocRef(work.id)}`] : []),
   '', `Opened by \`rig new ${work.id} --ticket\`.`,
 ].join('\n')
 
-const noLinearTeam = t => `tracker for ${t.org} is Linear but has no "team" in rig.json: the team's key, the prefix of its issue keys (ABC in ABC-123)`
-
-// Creates a ticket in the org's tracker, or previews it: `dryRun` prints what would be
-// created and returns null without calling out. GitHub: the issue is the ticket, the
-// context doc is the design (DESIGN.md §7.1) — a thin body, the brief's first paragraph,
-// with a link back to it.
-// Jira: `docs/adr/0001-jira-via-twg.md` (supersedes DESIGN.md decisions 29, 33).
-function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields: fieldOverrides = [], parent } = {}) {
-  const t = trackerFor(cfg, orgFlag)
-  const summary = work.title || work.id
-
-  if (t.kind === 'github') {
-    if (!t.repo) die(`tracker for ${t.org} is GitHub but has no "repo" (owner/name) in rig.json`)
-    if (fieldOverrides.length) warn('--field is ignored for a GitHub tracker (no per-field create options)')
-    if (parent) warn('--parent is ignored for a GitHub tracker (a GitHub issue has no epic)')
-    const firstParagraph = brief.split(/\n\s*\n/)[0] || summary
-    if (dryRun) { say(`would create a GitHub issue in ${t.repo}:`); say(`  title  ${summary}`); say(`  body   ${firstParagraph}`); return null }
-    const body = ticketBody(work, firstParagraph, { link: linkOrSay(t.repo) })
-    step(`creating GitHub issue in ${t.repo}`)
-    const n = github().createIssue(t.repo, summary, body)
-    ok(`ticket ${t.repo}#${n}`)
-    return `${t.repo}#${n}`
-  }
-
-  if (t.kind === 'jira') {
-    if (!t.project || !t.type) die(`tracker for ${t.org} is Jira but is missing "project" or "type" in rig.json`)
-    const { assignee, fields } = resolveJiraFields(jira(), t, fieldOverrides)
-    // The whole brief, where GitHub gets one paragraph: a Jira ticket is read by a team
-    // that may have no access to the private data root the context link points at, so it
-    // has to stand on its own (hugoforte/rig#54). No truncation — Jira's own description
-    // limit is 32,767 characters, which a piped brief does not reach, and silently cutting
-    // the brief is the bug being fixed here; twg's error surfaces loudly if one ever does.
-    const description = ticketBody(work, brief.trim() || summary, { link: true })
-    if (dryRun) {
-      say(`would create a ${t.type} in ${t.project}:`)
-      say(`  summary      ${summary}`)
-      say(`  assignee     ${assignee || '_none_'}`)
-      if (parent) say(`  parent       ${parent}`)
-      for (const [id, value] of Object.entries(fields)) say(`  ${id.padEnd(12)} ${fieldValue(value)}`)
-      // Last, and verbatim: it is many lines, and what is printed is exactly the markdown
-      // the real create sends — an indent that a reader can strip, not a summary of it.
-      say('  description  (markdown, as sent):')
-      for (const line of description.split('\n')) say(line ? `    ${line}` : '')
-      return null
-    }
-    step(`creating Jira ${t.type} in ${t.project}`)
-    const key = jira().createIssue({ project: t.project, type: t.type, summary, description, assignee, parent, fields })
-    ok(`ticket ${key}`)
-    return key
-  }
-
-  // The whole brief, as Jira gets it: a Linear workspace's readers may have no access to the
-  // data root either.
-  if (t.kind === 'linear') {
-    if (!t.team) die(noLinearTeam(t))
-    if (fieldOverrides.length) warn('--field is ignored for a Linear tracker')
-    if (parent) warn('--parent is ignored for a Linear tracker')
-    const description = ticketBody(work, brief.trim() || summary, { link: true })
-    if (dryRun) {
-      say(`would create a Linear issue in team ${t.team}:`)
-      say(`  title        ${summary}`)
-      say('  description  (markdown, as sent):')
-      for (const line of description.split('\n')) say(line ? `    ${line}` : '')
-      return null
-    }
-    step(`creating Linear issue in team ${t.team}`)
-    const key = linear().createIssue({ team: t.team, title: summary, description })
-    ok(`ticket ${key}`)
-    return key
-  }
-
-  die(`unknown tracker kind "${t.kind}" for ${t.org}`)
+// Whether a body written on `key` may link the context doc: as the place the tracker says
+// governs that answers (`linkScope`), and always where no place does.
+const mayLinkOn = (tracker, key) => {
+  const scope = tracker.linkScope(key)
+  return scope ? linkOrSay(scope) : true
 }
 
-// Whether two keys name one ticket. GitHub reads `owner/repo` without case, so `Acme/Billing#7`
-// and `acme/billing#7` are one issue; any other key is compared exactly.
-const sameTicket = (a, b) => isGithubKey(a) && isGithubKey(b) ? a.toLowerCase() === b.toLowerCase() : a === b
+// What `tracker.<org>` lacks for `rig new --ticket` to create in it, refused in the provider's
+// words. Asked before the record exists, so a gap in rig.json never leaves a half-made work.
+function trackerToCreateIn (cfg, orgFlag) {
+  const t = trackerFor(cfg, orgFlag)
+  const tracker = trackerProviders()[t.kind]
+  if (!tracker?.can.create) die(`unknown tracker kind "${t.kind}" for ${t.org}`)
+  const [problem] = tracker.configProblems(t, t.org, { create: true })
+  if (problem) die(problem)
+  return { t, tracker }
+}
+
+// Creates a ticket in the org's tracker, or previews it: `dryRun` prints what would be
+// created and returns null without calling out. What each tracker is sent is its provider's
+// (bin/providers/): a GitHub issue is the brief's first paragraph with a link back to the
+// context doc, which is the design (DESIGN.md §7.1); Jira (docs/adr/0001-jira-via-twg.md)
+// and Linear get the whole brief.
+function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields = [], parent } = {}) {
+  const { t, tracker } = trackerToCreateIn(cfg, orgFlag)
+  for (const line of tracker.ignoredOptions({ fields, parent })) warn(line)
+  const input = {
+    config: t, summary: work.title || work.id, brief, fields, parent,
+    ticketBody: (prose, opts) => ticketBody(work, prose, opts), linkOrSay,
+  }
+  if (dryRun) {
+    for (const line of tracker.previewCreate(input)) say(line)
+    return null
+  }
+  const { doing, send } = tracker.prepareCreate(input)
+  step(`creating ${doing}`)
+  const key = send()
+  ok(`ticket ${key}`)
+  return key
+}
 
 // The tickets a work carries: its own and its stages', bar a withdrawn stage's, which is no
 // longer going to deliver anything (`closedByPr` passes over the same ones).
@@ -1868,28 +1727,27 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
 
   // Per ticket, because whether the context doc may be linked is a question about the repo the
   // ticket is in (`mayLink`), and whether another work still carries it is a question about the key.
-  const githubBody = (link, kept) => [
+  const closingBody = (link, kept) => [
     `${opening}${kept ? keptClause(kept, link) : ''}`,
     ...(prs.length ? ['', ...prs] : []),
     ...contextDocLines(work.id, link),
   ].join('\n')
   const writes = [...untold]
-  for (const { key, route, tracker } of told.filter(t => t.tracker.closes)) {
-    const [repo] = key.split('#')
+  for (const { key, route, tracker } of told.filter(t => t.tracker.can.close)) {
     // Asked of a ticket this close would otherwise close, and of every ticket an abandon would tell.
     const found = abandoned || merged ? carriers(key) : null
     if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    const link = linkOrSay(repo)
+    const link = mayLinkOn(tracker, key)
     const kept = !abandoned && found && keptOpen(found) ? found : null
     const { said, saidWarn } = abandoned ? { said: `commented on ${key} (left open: abandoned)` }
       : !merged ? { said: `commented on ${key} (left open: ${reason})` }
         : kept ? keptSaid(key, kept)
           : { said: `closed ${key}` }
-    writes.push({ key, route, tracker, body: githubBody(link, kept), close: !abandoned && merged && !kept, said, saidWarn })
+    writes.push({ key, route, tracker, body: closingBody(link, kept), close: !abandoned && merged && !kept, said, saidWarn })
   }
 
-  // A Jira or Linear reader may have no access to the data root, but the link is no leak
-  // there: neither is public the way a GitHub repo can be.
+  // A reader of a tracker rig does not close in (Jira, Linear) may have no access to the data
+  // root, but the link is no leak there: neither is public the way a GitHub repo can be.
   const projectBody = footer => [
     abandoned
       ? '`rig close --abandoned` ran. The work was stopped without finishing.'
@@ -1898,7 +1756,7 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
     ...contextDocLines(work.id, true),
     '', footer,
   ].join('\n')
-  for (const { key, route, tracker } of told.filter(t => !t.tracker.closes)) {
+  for (const { key, route, tracker } of told.filter(t => !t.tracker.can.close)) {
     const found = abandoned ? carriers(key) : null
     if (found && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
     writes.push({ key, route, tracker, body: projectBody(tracker.footer), close: false, said: `commented on ${key}` })
@@ -1963,20 +1821,19 @@ function stageWrites (cfg, work, stages, { abandoned, landing = null, carriers }
     const tracker = trackerProviders()[route.kind]
     // A slice that landed closes its ticket only when no other open work carries it either, and
     // an abandon says nothing on one another open work carries.
-    const found = abandoned || (closes && tracker.closes) ? carriers(key) : null
+    const found = abandoned || (closes && tracker.can.close) ? carriers(key) : null
     if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    if (!tracker.closes) {
+    if (!tracker.can.close) {
       writes.push({ key, route, tracker, body: `${body(true)}\n\n${tracker.footer}`, close: false, said: `commented on ${key} (stage ${names})` })
       continue
     }
-    const [repo] = key.split('#')
     const kept = closes && keptOpen(found) ? found : null
     const why = stuck?.prUnknown && !stuck.withdrawn ? `GitHub would not say whether stage ${stuck.branch} landed`
       : stuck ? `stage ${stuck.branch} did not land` : abandoned ? 'abandoned' : landing?.reason
     const { said, saidWarn } = kept ? keptSaid(key, kept, ` (stage ${names})`)
       : closes ? { said: `closed ${key} (stage ${names} landed)` }
         : { said: `commented on ${key} (left open: ${why})` }
-    writes.push({ key, route, tracker, body: body(linkOrSay(repo), kept), close: closes && !kept, said, saidWarn })
+    writes.push({ key, route, tracker, body: body(mayLinkOn(tracker, key), kept), close: closes && !kept, said, saidWarn })
   }
   return writes
 }
@@ -2281,27 +2138,6 @@ const commitAs = (subject, detail) =>
 
 const cmds = {}
 
-// `--tracker org=github:owner/repo,org2=jira:PROJ,org3=linear:ABC,org4=none` -> the rig.json
-// shape. A Linear team key is optional: without one, rig comments on and reads the org's
-// tickets but cannot open one.
-function parseTrackerFlag (spec) {
-  const out = {}
-  for (const part of spec.split(',').map(s => s.trim()).filter(Boolean)) {
-    const m = /^([^=:]+)=(github|jira|linear|none)(?::(.+))?$/.exec(part)
-    if (!m) die(`--tracker: cannot read "${part}" (want org=github:owner/repo, org=jira:KEY, org=linear[:TEAM], or org=none)`)
-    const [, org, kind, arg] = m
-    if (kind === 'github' && !/^[\w.-]+\/[\w.-]+$/.test(arg || '')) die(`--tracker: ${org}=github needs :owner/repo`)
-    if (kind === 'jira' && !/^[A-Z][A-Z0-9]+$/.test(arg || '')) die(`--tracker: ${org}=jira needs :PROJECTKEY (upper case, as in ticket keys)`)
-    if (kind === 'linear' && arg !== undefined && !/^[A-Z][A-Z0-9]+$/.test(arg)) die(`--tracker: ${org}=linear takes :TEAMKEY (upper case, as in issue keys)`)
-    if (kind === 'none' && arg) die(`--tracker: ${org}=none takes no argument`)
-    out[org] = kind === 'github' ? { kind, repo: arg }
-      : kind === 'jira' ? { kind, project: arg }
-        : kind === 'linear' ? { kind, ...(arg ? { team: arg } : {}) }
-          : { kind }
-  }
-  return out
-}
-
 // A data root needs a first commit before anything else works: `main` must exist for
 // issue links (blob/main/...), and rig.json must exist for `init --orgs` to merge into.
 // Idempotent: does nothing when HEAD already exists.
@@ -2545,14 +2381,10 @@ cmds.init = ({ flags }) => {
   const auth = github().auth()
   if (auth === 'missing') warn('gh not found on PATH — org resolution, PR state and --ticket need it')
   else if (auth === 'unauthenticated') warn('gh is not authenticated — org resolution and PR state need it (gh auth login)')
-  // twg only matters to orgs tracked in Jira; DESIGN.md decision 29 no longer bars it
-  // (docs/adr/0001-jira-via-twg.md), but it stays irrelevant to a GitHub-only setup.
-  if (Object.values(cfg.tracker || {}).some(t => t.kind === 'jira') && !jira().present()) {
-    warn('twg not found on PATH — Jira ticket creation, fetch and write-back need it')
-  }
-  if (Object.values(cfg.tracker || {}).some(t => t.kind === 'linear')) {
-    const key = linearKeyState()
-    if (!key.present) warn(`${key.problem || 'no Linear API key'}: Linear ticket creation, fetch and write-back need one (LINEAR_API_KEY, or rig.local.json's linear.keyFile)`)
+  // A tracker's own tool or key only matters to orgs tracked in it: twg is irrelevant to a
+  // GitHub-only setup.
+  for (const { result, tracker } of trackerChecks(Object.values(cfg.tracker || {}))) {
+    if (!result.present) warn(tracker.checkLine(result))
   }
 
   say('')
@@ -2648,7 +2480,7 @@ cmds.new = ({ flags, positional }) => {
 
   const keys = (flags.key || '').toString().split(',').map(s => s.trim()).filter(Boolean)
   for (const k of keys) {
-    if (!isProjectKey(k) && !isGithubKey(k)) die(`--key "${k}" is neither PROJ-123 nor owner/repo#n`)
+    if (!isTicketKey(k)) die(`--key "${k}" is neither PROJ-123 nor owner/repo#n`)
   }
   // The branch prefix is the release check's bump (ADR 0004), so a type it does not know is
   // refused here, when the branch is named, rather than on the pull request.
@@ -2665,7 +2497,7 @@ cmds.new = ({ flags, positional }) => {
   const parent = flags.parent
   if (parent !== undefined) {
     if (!flags.ticket) die('--parent only makes sense with --ticket')
-    if (typeof parent !== 'string' || !isProjectKey(parent)) {
+    if (typeof parent !== 'string' || !routesByOrg(parent)) {
       die(`--parent wants a Jira key like PROJ-123${typeof parent === 'string' ? ` — not "${parent}"` : ''}`)
     }
   }
@@ -2690,7 +2522,7 @@ cmds.new = ({ flags, positional }) => {
     if (Object.keys(t.fields || {}).some(isParent)) {
       die(`"parent" in ${t.org}'s rig.json fields is not a field rig sets — remove it, and pass --parent <key> to rig new`)
     }
-    if (t.kind === 'linear' && !t.team) die(noLinearTeam(t))
+    trackerToCreateIn(cfg, flags.org)
   }
   // The ticket decision must be explicit whenever it could matter (DESIGN direction:
   // "gates, not stages"). A data root with no live tracker anywhere has no decision to make.
@@ -2728,14 +2560,14 @@ cmds.new = ({ flags, positional }) => {
   // the tracker the org keeps, used wherever `--title`/stdin didn't already supply one. The
   // work has no repos yet, so every org in the data root is asked which tracker holds it.
   let fetched = null
-  const projectKey = keys.find(isProjectKey)
+  const projectKey = keys.find(routesByOrg)
   const route = projectKey ? trackerOfKey(cfg.tracker, projectKey, cfg.orgs || []) : null
   if (route?.kind === 'ambiguous') warn(`${projectKey}: not fetched, ${route.reason}`)
-  const reader = route && trackerProviders()[route.kind]?.getIssue
-  if (reader) {
-    try { fetched = reader(projectKey, route) } catch (e) {
+  const reader = route && trackerProviders()[route.kind]
+  if (reader?.can.fetch) {
+    try { fetched = reader.fetch(projectKey, route) } catch (e) {
       if (!(e instanceof TrackerError)) throw e
-      warn(`could not fetch ${projectKey} from ${trackerProviders()[route.kind].label}: ${e.message}`)
+      warn(`could not fetch ${projectKey} from ${reader.label}: ${e.message}`)
     }
   }
   const title = flags.title || fetched?.title || ''
@@ -2744,7 +2576,7 @@ cmds.new = ({ flags, positional }) => {
   // Only a PROJ-123 key goes in the branch name. GitHub keys carry `#` and `/`, and the
   // PR body names those instead: `Fixes` where its merge is the work landing (`closedByPr`),
   // and otherwise `Tickets:` on each PR whose readers can read the ticket (`ticketOffPr`).
-  const branchKey = keys.find(isProjectKey) || idKey
+  const branchKey = keys.find(routesByOrg) || idKey
   const branchSlug = flags.slug || slug(title || id.replace(/^[A-Z][A-Z0-9]+-\d+-?/, '') || id)
   const branch = flags.branch ||
     `${type}/${branchKey ? branchKey + '-' : ''}${branchSlug}`.replace(/-$/, '')
@@ -3144,7 +2976,7 @@ cmds.ticket = ({ flags, positional }) => {
     return correctTicket(cfg, work, flags.remove)
   }
   const key = positional[0] || die(`rig ticket wants a key\n${usageOf('ticket')}`)
-  if (!isProjectKey(key) && !isGithubKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#n`)
+  if (!isTicketKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#n`)
   if (flags.replaces !== undefined) {
     if (flags.replaces === true) die('--replaces needs the key it replaces')
     if (flags.replaces === key) die(`${key} cannot replace itself`)
@@ -4722,8 +4554,8 @@ function closedByPr (cfg, work, stack, spec) {
   if (stack.some(st => !st.landed && !st.withdrawn)) return []
   const withdrawn = work.stages.filter(withdrawalOf).flatMap(st => st.tickets || [])
   const carriers = carriedElsewhere(cfg, work)
-  return (work.tickets || []).filter(k => isGithubKey(k) && !withdrawn.includes(k) &&
-    k.split('#')[0].toLowerCase() === spec.toLowerCase() && !keptOpen(carriers(k)))
+  return (work.tickets || []).filter(k => !withdrawn.includes(k) &&
+    placeOfKey(k)?.toLowerCase() === spec.toLowerCase() && !keptOpen(carriers(k)))
 }
 
 // The tickets the PR into `spec` carries: `fixes`, closed by its merge, and `named` on its
@@ -5384,7 +5216,7 @@ cmds.stage = ({ flags, positional }) => {
     // declared, and declaring and cutting at once is just both in one command.
     const declared = work.stages.find(s => s.branch === branch)
     const key = flags.key === true ? die('--key needs a ticket, PROJ-123 or owner/repo#7') : flags.key
-    if (key && !isProjectKey(key) && !isGithubKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#7`)
+    if (key && !isTicketKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#7`)
     if (!declared) {
       const problem = stageBranchProblem(work, branch)
       if (problem) die(problem)
@@ -6826,8 +6658,8 @@ function reopenWriteBack (cfg, work, stopped) {
       continue
     }
     const tracker = trackerProviders()[route.kind]
-    const notCommented = tracker.closes
-      ? trackerFailure(() => tracker.comment(key, body(linkOrSay(key.split('#')[0]))))
+    const notCommented = tracker.can.close
+      ? trackerFailure(() => tracker.comment(key, body(mayLinkOn(tracker, key))))
       : trackerFailure(() => tracker.comment(key, `${body(true)}\n\n${tracker.footer}`, route))
     if (notCommented) warn(`${key}: could not comment (${notCommented})`)
     else step(`commented on ${key}`)
@@ -7562,11 +7394,13 @@ function doctorSnapshot () {
   const describe = hasGit ? git(toolRoot(), 'describe', '--tags', '--long', '--match', 'v[0-9]*').out : null
   const roots = doctorRootLocations(loc).map(root => doctorRoot(root.name, root.loc, hasGit))
   const disk = freeSpace(cfg.workRoot)
-  // Needed if *any* root tracks in Jira: twg is one tool on one machine, so the question is
-  // about the installation and not about whichever knowledge happens to be in hand.
-  const jiraTracked = roots.some(r => r.orgs.some(o => o.tracker?.kind === 'jira'))
-  // The same for Linear, whose one need is the API key the machine half points at.
-  const linearTracked = roots.some(r => r.orgs.some(o => o.tracker?.kind === 'linear'))
+  // A tracker's tool or key is needed if *any* root tracks in it: twg is one tool on one
+  // machine, and the Linear key one file the machine half points at, so the question is about
+  // the installation and not about whichever knowledge happens to be in hand. One entry per
+  // tracker with a check, by kind: `{ needed, present, problem }`.
+  const checked = new Map(trackerChecks(roots.flatMap(r => r.orgs.map(o => o.tracker))).map(c => [c.tracker.kind, c.result]))
+  const trackerNeeds = Object.fromEntries(Object.values(trackerProviders()).filter(p => p.check).map(p =>
+    [p.kind, checked.has(p.kind) ? { needed: true, ...checked.get(p.kind) } : { needed: false, present: false }]))
 
   return {
     setUp: true,
@@ -7586,8 +7420,7 @@ function doctorSnapshot () {
     rig: { recordFormat: MAJOR, root: toolRoot(), mark: releaseMark({ describe, head: tool.head }) },
     freshness: doctorFreshness(cfg, tool),
     gh: github().auth(),
-    jira: { needed: jiraTracked, present: jiraTracked && jira().present() },
-    linear: linearTracked ? { needed: true, ...linearKeyState() } : { needed: false, present: false },
+    ...trackerNeeds,
     // Skipped rather than attempted without git: doctor is the command you run *because*
     // something is wrong, so it has to reach the end and report everything it can.
     gitConfig: hasGit
@@ -8032,7 +7865,7 @@ export function run (argv, io = {}) {
 export {
   parseArgs, parseFrontmatter, parseTrackerFlag, isProjectKey, isGithubKey, slug, trackerFor, BOOL_FLAGS, RigError, repoOfRemote, webUrlOf,
   anyTrackerConfigured, ticketsLabel,
-  activityAt, relativeAge, prTiming, terminalPr, branchFirstCommitAt, baseLabel, baseMoved, sinceFlag, resolveJiraFields,
+  activityAt, relativeAge, prTiming, terminalPr, branchFirstCommitAt, baseLabel, baseMoved, sinceFlag,
   spawnDefaults, refreshSpawn, refreshArgv, effectiveIdentity, parseDf, bytesFree, freeSpace, realGitFor, programPath, gitForWindowsSh,
   directionSection, directionBody, directionIsTodo, pullRequestSaid,
   spawnFailure,

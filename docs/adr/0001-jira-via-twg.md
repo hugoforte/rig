@@ -6,6 +6,10 @@ Accepted, 2026-09-16. Supersedes DESIGN.md decision log entries 29 ("Agent fetch
 `rig` shells to `gh`; no credentials in `rig`") and 33 (`rig new --ticket` opens GitHub
 issues via `gh`; Jira tickets stay with the agent").
 
+Amended 2026-12-09 by [ADR 0006](0006-providers-are-ports.md): the "Not configurable" paragraph
+below no longer holds. Jira is one provider behind the tracker port in `bin/providers/`, and an
+org will be able to choose its Jira adapter.
+
 ## Context
 
 Decision 29 held that rig authenticates to nothing but git and never talks to Jira: the
@@ -87,7 +91,7 @@ there, and a list only where Jira wants several: a one-item list reaches twg as 
 That holds for **custom** fields. `field create-metadata` turned out to return custom
 fields only (hugoforte/rig#45), so Jira's **system** fields — `components`, `labels`,
 `priority`, `versions`, `fixVersions` — cannot be discovered from it at all. They are a
-fixed list in `bin/rig.mjs` (`JIRA_SYSTEM_FIELDS`), which is not a hardcoded *site* fact:
+fixed list in `bin/providers/jira.mjs` (`JIRA_SYSTEM_FIELDS`), which is not a hardcoded *site* fact:
 a system field's id is its Jira name, the same on every site. Their allowed values still
 come from the site — components from `projectComponents`, the REST passthrough
 `twg api jira:/rest/api/3/project/<KEY>/components`. A name in neither place still dies.

@@ -1,0 +1,184 @@
+// Jira as a tracker, over bin/jira.mjs's twg adapter (docs/adr/0001-jira-via-twg.md). A
+// `PROJ-123` key is placed by the org whose `project` claims its prefix. rig comments on a Jira
+// ticket but never moves it: that is org workflow. A created ticket carries the whole brief and
+// always links the context doc, since its readers may have no access to the data root and the
+// link is no leak there.
+import { RigError, TrackerError } from '../errors.mjs'
+import { fieldValue } from '../jira.mjs'
+import { isProjectKey } from './keys.mjs'
+
+export const kind = 'jira'
+
+const refuse = msg => { throw new RigError(msg) }
+
+// Resolves an org's `tracker.<org>.fields` (rig.json, e.g. `{ assignee: "me", sprint:
+// "active", story_points: 3, components: ["Payments"] }`), merged with `--field
+// name=value` overrides, into what `twg jira workitem create --field` wants: a
+// usable id for every name. Custom field and allowed-value ids are discovered through
+// `field create-metadata`, never hardcoded; see docs/adr/0001-jira-via-twg.md for why no
+// site's ids may be pasted in here as a shortcut. System fields are the one thing rig knows
+// by heart (JIRA_SYSTEM_FIELDS): their ids are Jira's, not a site's.
+// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins.
+function mergeFieldOverrides (configuredFields, overrides) {
+  const configured = { ...configuredFields }
+  for (const o of overrides || []) {
+    const eq = o.indexOf('=')
+    if (eq < 1) refuse(`--field wants name=value, got "${o}"`)
+    configured[o.slice(0, eq)] = o.slice(eq + 1)
+  }
+  return configured
+}
+
+// `sprint: "active"` (rig.json) resolved through the org's board to a real sprint id.
+// Any other `sprint` value (or none) passes through unchanged.
+function resolveActiveSprint (jiraClient, t, sprint) {
+  if (sprint !== 'active') return sprint
+  if (!t.board) refuse(`tracker for ${t.org} has fields.sprint "active" but no "board" in rig.json`)
+  const id = jiraClient.activeSprintId(t.board)
+  return id ?? refuse(`no active sprint on board ${t.board} (${t.org})`)
+}
+
+// Fixed vocabulary -> a field's human name in Jira; anything else is looked up by that
+// name directly. A bare `customfield_*` key never reaches this: it passes straight
+// through in resolveJiraFields.
+const NAMED_JIRA_FIELDS = { sprint: 'Sprint', story_points: 'Story Points', components: 'Components' }
+
+// Jira's system fields, spelled as Jira's own ids: for these the id *is* the name, and it
+// is the same on every site. They are a fixed list rather than a discovery because
+// `field create-metadata` returns **custom fields only**: for one real project and type it
+// answers 31 entries, every one a `customfield_*`, and no system field at all
+// (hugoforte/rig#45). So there is nothing to discover them from, and a configured
+// `components` used to die on a field that plainly exists on the create screen. Extending the
+// list is a one-line change when an org needs one; guessing at unknown names is not (see the
+// refusal below).
+const JIRA_SYSTEM_FIELDS = ['components', 'labels', 'priority', 'versions', 'fixVersions']
+
+// rig.json's vocabulary is snake_case (`story_points`), Jira's is camelCase, so
+// `fix_versions` and `fixVersions` are one field.
+const systemFieldId = key => JIRA_SYSTEM_FIELDS.find(id => id.toLowerCase() === key.replace(/_/g, '').toLowerCase())
+
+// Component names -> their ids, against whatever list of allowed values applies. A name
+// that matches nothing is refused here: passing it through would let a typo or a
+// renamed/removed component reach `twg` unresolved (ADR-0001: fail loudly, don't guess).
+function resolveComponentIds (allowed, label, where, value) {
+  return (Array.isArray(value) ? value : [value]).map(n => {
+    const match = allowed.find(a => a.name.toLowerCase() === String(n).toLowerCase() || a.id === String(n))
+    return match ? match.id :
+      refuse(`"${n}" is not a value for "${label}" (${where}) — known: ${allowed.map(a => a.name).join(', ') || 'none'}`)
+  })
+}
+
+// `key`/`value` from `t.fields` (rig.json), translated to the id `twg` wants (a
+// `customfield_*` for a custom field, Jira's own name for a system one) and a Jira-ready
+// value: `components` resolves each name to an id. Both lookups are fetched at most once
+// per create and cached in `cache`.
+function resolveJiraField (jiraClient, t, cache, key, value) {
+  const name = NAMED_JIRA_FIELDS[key] || key
+  const where = `${t.project}/${t.type}`
+  cache.metadata ??= jiraClient.fieldMetadata(t.project, t.type)
+  // create-metadata wins over JIRA_SYSTEM_FIELDS when both know the name: its entry is
+  // this project and type's own (the real id and the real allowed values), where the
+  // system list is only rig's site-independent fallback for what that endpoint omits.
+  const field = cache.metadata.find(f => f.name.toLowerCase() === name.toLowerCase())
+  if (field) {
+    return { id: field.id, value: key === 'components' ? resolveComponentIds(field.allowedValues, field.name, where, value) : value }
+  }
+  const systemId = systemFieldId(key) ||
+    refuse(`no field named "${name}" for ${where} — check rig.json or the name in Jira`)
+  if (systemId !== 'components') return { id: systemId, value }
+  // Allowed values for a system Components field are the project's components, since
+  // create-metadata never carried the field to carry them.
+  cache.components ??= jiraClient.projectComponents(t.project)
+  return { id: systemId, value: resolveComponentIds(cache.components, name, t.project, value) }
+}
+
+// Resolves an org's Jira create defaults (rig.json `tracker.<org>.fields`, `--field`
+// overrides applied on top) to `{ assignee, fields }`: `fields` maps field ids
+// (`customfield_*`, or a system field's own Jira name) to the values `twg jira workitem
+// create --field` wants. A single-value field takes a scalar in rig.json: a one-item list
+// reaches twg as a list (DESIGN.md decision 147).
+export function resolveJiraFields (jiraClient, t, overrides) {
+  const configured = mergeFieldOverrides(t.fields, overrides)
+  configured.sprint = resolveActiveSprint(jiraClient, t, configured.sprint)
+
+  let assignee
+  const fields = {}
+  const cache = {}   // field metadata and components, each fetched at most once
+  for (const [key, value] of Object.entries(configured)) {
+    if (value === null || value === undefined) continue
+    if (key === 'assignee') { assignee = value; continue }
+    if (/^customfield_/.test(key)) { fields[key] = value; continue }
+    const { id, value: resolved } = resolveJiraField(jiraClient, t, cache, key, value)
+    fields[id] = resolved
+  }
+  return { assignee, fields }
+}
+
+// `adapter` is a getter, so twg is only reached for a ticket some command actually reads or writes.
+export function make ({ adapter } = {}) {
+  // twg is how rig reaches Jira, and the one tool a Jira org needs on PATH. Asked once per
+  // run, and said as what to do, since "spawnSync twg ENOENT" names neither Jira nor the fix.
+  let twgPresent
+  const twg = (org, key) => {
+    twgPresent ??= adapter().present()
+    if (!twgPresent) {
+      throw new TrackerError(`Jira is reached through twg, and twg is not on PATH: install it, or set ${org || 'the org'}'s tracker in rig.json to the one that holds ${key}`)
+    }
+    return adapter()
+  }
+  // What a create sends, field resolution included, so the preview and the create cannot
+  // disagree. The whole brief, where GitHub gets one paragraph: a Jira ticket is read by a team
+  // that may have no access to the private data root the context link points at, so it has to
+  // stand on its own (hugoforte/rig#54). No truncation: Jira's own description limit is 32,767
+  // characters, which a piped brief does not reach, and twg's error surfaces loudly if one ever does.
+  const draft = ({ config: t, summary, brief, fields: overrides = [], parent, ticketBody }) => {
+    const { assignee, fields } = resolveJiraFields(adapter(), t, overrides)
+    const description = ticketBody(brief.trim() || summary, { link: true })
+    return { project: t.project, type: t.type, summary, description, assignee, parent, fields }
+  }
+  const prepareCreate = input => {
+    const issue = draft(input)
+    return { doing: `Jira ${issue.type} in ${issue.project}`, send: () => adapter().createIssue(issue) }
+  }
+  return {
+    kind,
+    label: 'Jira',
+    can: { fetch: true, create: true, comment: true, close: false, transition: false, fields: true, parent: true },
+    footer: 'rig does not transition Jira tickets — move this one yourself.',
+    flagUsage: 'org=jira:KEY',
+    parseFlag (org, arg) {
+      if (!/^[A-Z][A-Z0-9]+$/.test(arg || '')) throw new RigError(`--tracker: ${org}=jira needs :PROJECTKEY (upper case, as in ticket keys)`)
+      return { kind, project: arg }
+    },
+    configProblems (config, org, { create = false } = {}) {
+      if (create) return config.project && config.type ? [] : [`tracker for ${org} is Jira but is missing "project" or "type" in rig.json`]
+      return config.project ? [] : [`tracker for ${org} is Jira but has no "project" in rig.json`]
+    },
+    claims: config => config.project || null,
+    owns: isProjectKey,
+    placeOf: () => null,
+    linkScope: () => null,
+    ignoredOptions: () => [],
+    // Last, and verbatim: the description is many lines, and what is printed is exactly the
+    // markdown the real create sends, an indent a reader can strip, not a summary of it.
+    previewCreate (input) {
+      const issue = draft(input)
+      return [
+        `would create a ${issue.type} in ${issue.project}:`,
+        `  summary      ${issue.summary}`,
+        `  assignee     ${issue.assignee || '_none_'}`,
+        ...(issue.parent ? [`  parent       ${issue.parent}`] : []),
+        ...Object.entries(issue.fields).map(([id, value]) => `  ${id.padEnd(12)} ${fieldValue(value)}`),
+        '  description  (markdown, as sent):',
+        ...issue.description.split('\n').map(line => (line ? `    ${line}` : '')),
+      ]
+    },
+    prepareCreate,
+    create: input => prepareCreate(input).send(),
+    // `route` is the one `trackerOfKey` answered, whose org names the fix when twg is missing.
+    fetch: (key, route) => twg(route?.org, key).getIssue(key),
+    comment: (key, body, route) => twg(route?.org, key).commentIssue(key, body),
+    check: () => ({ present: adapter().present() }),
+    checkLine: () => 'twg not found on PATH — Jira ticket creation, fetch and write-back need it',
+  }
+}

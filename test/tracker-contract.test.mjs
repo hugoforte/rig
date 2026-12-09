@@ -1,0 +1,228 @@
+// Every tracker provider against the port's contract (test/tracker-contract.mjs), twice: over its
+// in-memory adapter, and over its real adapter fed canned answers of the shape the real tool
+// gives (the shapes test/github.test.mjs, test/jira.test.mjs and test/linear.test.mjs pin). Then
+// the rule the port exists for: bin/rig.mjs names no tracker kind and calls no tracker adapter.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { trackerContract } from './tracker-contract.mjs'
+import { githubViaGh, githubInMemory } from '../bin/github.mjs'
+import { twgViaCli, twgInMemory } from '../bin/jira.mjs'
+import { linearViaApi, linearInMemory } from '../bin/linear.mjs'
+import { make as makeGithub } from '../bin/providers/github.mjs'
+import { make as makeJira } from '../bin/providers/jira.mjs'
+import { make as makeLinear } from '../bin/providers/linear.mjs'
+import { make as makeNone } from '../bin/providers/none.mjs'
+import { trackerProviders } from '../bin/providers/index.mjs'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// A spawnSync-shaped answer, as the canned `exec`s in the adapter tests give one.
+const answer = r => (typeof r === 'string' ? { status: 0, stdout: r, stderr: '' } : { status: r.code, stdout: r.out || '', stderr: r.err || '' })
+// The value after `flag` in an argument list.
+const arg = (args, flag) => args[args.indexOf(flag) + 1]
+
+// ------------------------------------------------------------------ GitHub
+
+const GH_REPO = 'acme/tracker'
+const githubConfig = { kind: 'github', org: 'acme', repo: GH_REPO }
+
+trackerContract('github over githubInMemory', () => {
+  const state = { repos: { [GH_REPO]: { visibility: 'private', issues: [] } } }
+  const adapter = githubInMemory(state)
+  const issues = () => state.repos[GH_REPO].issues
+  const find = key => issues().find(i => i.number === Number(key.split('#')[1]))
+  return {
+    provider: makeGithub({ adapter: () => adapter }),
+    config: githubConfig,
+    flagArg: GH_REPO,
+    seed ({ title, body }) {
+      const number = issues().length + 1
+      issues().push({ number, title, body, state: 'OPEN', comments: [] })
+      return `${GH_REPO}#${number}`
+    },
+    read: key => { const i = find(key); return { title: i.title, body: i.body, comments: i.comments, closed: i.state === 'CLOSED' } },
+  }
+})
+
+// A `gh` that keeps issues: `issue create` prints the new issue's URL, as gh does.
+trackerContract('github over githubViaGh with canned gh answers', () => {
+  const issues = []
+  const find = n => issues.find(i => i.number === Number(n))
+  const exec = args => {
+    const [noun, verb, n] = args
+    if (noun !== 'issue') return answer({ code: 1, err: `unexpected gh ${args.join(' ')}` })
+    if (verb === 'create') {
+      const number = issues.length + 1
+      issues.push({ number, title: arg(args, '--title'), body: arg(args, '--body'), comments: [], closed: false })
+      return answer(`https://github.com/${arg(args, '--repo')}/issues/${number}\n`)
+    }
+    if (!find(n)) return answer({ code: 1, err: `GraphQL: Could not resolve to an issue or pull request with the number of ${n}. (repository.issue)` })
+    if (verb === 'comment') { find(n).comments.push(arg(args, '--body')); return answer('') }
+    if (verb === 'close') { find(n).closed = true; return answer('') }
+    return answer({ code: 1, err: `unexpected gh ${args.join(' ')}` })
+  }
+  const adapter = githubViaGh({ exec })
+  return {
+    provider: makeGithub({ adapter: () => adapter }),
+    config: githubConfig,
+    flagArg: GH_REPO,
+    seed ({ title, body }) {
+      issues.push({ number: issues.length + 1, title, body, comments: [], closed: false })
+      return `${GH_REPO}#${issues.length}`
+    },
+    read: key => { const { title, body, comments, closed } = find(key.split('#')[1]); return { title, body, comments, closed } },
+  }
+})
+
+// -------------------------------------------------------------------- Jira
+
+const jiraConfig = { kind: 'jira', org: 'acme', project: 'PROJ', type: 'Story' }
+
+trackerContract('jira over twgInMemory', () => {
+  const state = { present: true, issues: {}, fields: {}, components: {}, boards: {} }
+  const adapter = twgInMemory(state)
+  return {
+    provider: makeJira({ adapter: () => adapter }),
+    config: jiraConfig,
+    flagArg: 'PROJ',
+    seed ({ title, body }) {
+      const key = `PROJ-${Object.keys(state.issues).length + 1}`
+      state.issues[key] = { title, body, comments: [] }
+      return key
+    },
+    read: key => ({ ...state.issues[key], closed: false }),
+  }
+})
+
+// A twg that keeps workitems, answering in twg 1.3's apiVersion 2 shapes: a create answers
+// `data.issue.key`, and a get an array under `data` with an ADF description.
+trackerContract('jira over twgViaCli with canned twg answers', () => {
+  const issues = {}
+  const adf = text => ({ type: 'doc', version: 1, content: text.split('\n\n').map(p => ({ type: 'paragraph', content: [{ type: 'text', text: p }] })) })
+  const exec = args => {
+    const [area, noun, verb, sub] = args
+    if (area === '--version') return answer('1.3.3')
+    if (area !== 'jira' || noun !== 'workitem') return answer({ code: 1, err: `unexpected twg ${args.join(' ')}` })
+    if (verb === 'create') {
+      const project = arg(args, '--space')
+      const key = `${project}-${Object.keys(issues).length + 1}`
+      issues[key] = { title: arg(args, '--summary'), body: arg(args, '--description'), comments: [] }
+      return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.create', data: { issue: { id: '10001', key } } }))
+    }
+    if (verb === 'get') {
+      const found = issues[sub]
+      if (!found) return answer({ code: 1, err: 'HTTP 404: Issue does not exist or you do not have permission to see it.' })
+      return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ key: sub, summary: found.title, description: adf(found.body) }] }))
+    }
+    if (verb === 'comment' && sub === 'create') {
+      const found = issues[arg(args, '--issue-id')]
+      if (!found) return answer({ code: 1, err: 'HTTP 404: Issue does not exist or you do not have permission to see it.' })
+      found.comments.push(arg(args, '--body'))
+      return answer(JSON.stringify({ apiVersion: 'v2', data: { id: '20001' } }))
+    }
+    return answer({ code: 1, err: `unexpected twg ${args.join(' ')}` })
+  }
+  const adapter = twgViaCli({ exec })
+  return {
+    provider: makeJira({ adapter: () => adapter }),
+    config: jiraConfig,
+    flagArg: 'PROJ',
+    seed ({ title, body }) {
+      const key = `PROJ-${Object.keys(issues).length + 1}`
+      issues[key] = { title, body, comments: [] }
+      return key
+    },
+    read: key => ({ ...issues[key], closed: false }),
+  }
+})
+
+// ------------------------------------------------------------------ Linear
+
+const linearConfig = { kind: 'linear', org: 'acme', team: 'ABC' }
+
+trackerContract('linear over linearInMemory', () => {
+  const state = { present: true, teams: ['ABC'], issues: {} }
+  const adapter = linearInMemory(state)
+  return {
+    provider: makeLinear({ adapter: () => adapter }),
+    config: linearConfig,
+    flagArg: 'ABC',
+    seed ({ title, body }) {
+      const key = `ABC-${Object.keys(state.issues).length + 1}`
+      state.issues[key] = { title, body, comments: [] }
+      return key
+    },
+    read: key => ({ ...state.issues[key], closed: false }),
+  }
+})
+
+// A GraphQL server in a function that keeps issues, answering each query in the shape Linear's
+// API documents, as test/linear.test.mjs's canned `post` does.
+trackerContract('linear over linearViaApi with a canned GraphQL server', () => {
+  const issues = {}
+  const byId = id => Object.values(issues).find(i => i.id === id)
+  const post = ({ query, variables }) => {
+    const data = d => ({ status: 200, text: JSON.stringify({ data: d }) })
+    if (/teams\(/.test(query)) return data({ teams: { nodes: variables.key === 'ABC' ? [{ id: 'team-uuid', key: 'ABC' }] : [] } })
+    if (/issueCreate/.test(query)) {
+      const identifier = `ABC-${Object.keys(issues).length + 1}`
+      issues[identifier] = { id: `${identifier}-uuid`, title: variables.input.title, body: variables.input.description, comments: [] }
+      return data({ issueCreate: { success: true, issue: { identifier, url: `https://linear.app/acme/issue/${identifier}` } } })
+    }
+    if (/commentCreate/.test(query)) {
+      const found = byId(variables.input.issueId)
+      if (!found) return data({ commentCreate: { success: false } })
+      found.comments.push(variables.input.body)
+      return data({ commentCreate: { success: true } })
+    }
+    if (/issue\(id/.test(query)) {
+      const found = issues[variables.id]
+      if (!found) return { status: 200, text: JSON.stringify({ errors: [{ message: 'Entity not found: Issue' }] }) }
+      return data({ issue: { id: found.id, identifier: variables.id, title: found.title, description: found.body } })
+    }
+    return { status: 400, text: JSON.stringify({ errors: [{ message: `unexpected query ${query}` }] }) }
+  }
+  const adapter = linearViaApi({ post, apiKey: () => 'lin_api_test_not_a_real_key' })
+  return {
+    provider: makeLinear({ adapter: () => adapter }),
+    config: linearConfig,
+    flagArg: 'ABC',
+    seed ({ title, body }) {
+      const key = `ABC-${Object.keys(issues).length + 1}`
+      issues[key] = { id: `${key}-uuid`, title, body, comments: [] }
+      return key
+    },
+    read: key => { const { title, body, comments } = issues[key]; return { title, body, comments, closed: false } },
+  }
+})
+
+// -------------------------------------------------------------------- none
+
+trackerContract('none', () => ({
+  provider: makeNone(),
+  config: { kind: 'none', org: 'acme' },
+  flagArg: undefined,
+  seed: () => { throw new Error('a none tracker holds no ticket') },
+  read: () => { throw new Error('a none tracker holds no ticket') },
+}))
+
+// ----------------------------------------------------------- the registry
+
+test('the registry holds one provider per kind, each under its own kind', () => {
+  const registry = trackerProviders({})
+  assert.deepEqual(Object.keys(registry).sort(), ['github', 'jira', 'linear', 'none'])
+  for (const [kind, provider] of Object.entries(registry)) assert.equal(provider.kind, kind)
+})
+
+test('bin/rig.mjs names no tracker kind and calls no tracker adapter directly', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'bin', 'rig.mjs'), 'utf8')
+  const banned = [
+    "kind === 'github'", "kind === 'jira'", "kind === 'linear'", "key.split('#')",
+    'jira().', 'linear().', '.createIssue(', '.commentIssue(', '.closeIssue(',
+  ]
+  assert.deepEqual(banned.filter(b => source.includes(b)), [],
+    'tracker knowledge belongs in bin/providers/ (docs/adr/0006-providers-are-ports.md)')
+})

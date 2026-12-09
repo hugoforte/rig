@@ -70,9 +70,9 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 |---|---|---|---|---|
 | Git remotes | `bin/worktrees.mjs`, `bin/checkouts.mjs` | `git` | the machine's git credentials | mirror, fetch, push the data root |
 | GitHub (host) | `bin/github.mjs` | `gh` CLI, `gh api` GraphQL | `gh auth` | repo lookup and visibility, PRs, checks rollup, merge, stacks, labels, Pages, data repo create |
-| GitHub Issues (tracker) | `bin/github.mjs` via `bin/trackers.mjs` | `gh` | `gh auth` | create, comment, close |
-| Jira | `bin/jira.mjs` via `bin/trackers.mjs` | `twg` CLI (ADR 0001) | twg's own config | fetch, create (with fields, parent, sprint, components), comment |
-| Linear | `bin/linear.mjs` via `bin/trackers.mjs` | GraphQL, posted by a `node` child | `LINEAR_API_KEY` or `linear.keyFile` | fetch, create, comment |
+| GitHub Issues (tracker) | `bin/providers/github.mjs` over `bin/github.mjs` | `gh` | `gh auth` | create, comment, close |
+| Jira | `bin/providers/jira.mjs` over `bin/jira.mjs` | `twg` CLI (ADR 0001) | twg's own config | fetch, create (with fields, parent, sprint, components), comment |
+| Linear | `bin/providers/linear.mjs` over `bin/linear.mjs` | GraphQL, posted by a `node` child | `LINEAR_API_KEY` or `linear.keyFile` | fetch, create, comment |
 | CI | `bin/github.mjs`, `bin/deploys.mjs` | GitHub's check rollup; `.github/workflows` files | as GitHub | read PR checks; name push-triggered deploys |
 | Agent hosts | `bin/sessions.mjs`, `readers/*.mjs` | local session files | none | read transcripts for retro, struggles, chats |
 | Docs | `skills/rig-docs` | the agent's own tools | the agent's | rig supplies the targets; the skill writes |
@@ -88,13 +88,15 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 }
 ```
 
-`trackerOfKey()` in `bin/trackers.mjs` routes a key: `owner/repo#n` is GitHub's; a `PREFIX-n` key goes to the org whose Jira `project` or Linear `team` claims the prefix, else to the one kind the work's orgs keep, else to the one kind the data root keeps. It never guesses between two. `providers()` gives each kind a small object (`label`, `closes`, `footer`, `comment`, and `close` or `getIssue`). `trackerFor()` picks the org for `rig new --ticket`.
+**The tracker port (ADR 0006).** Each kind rig.json can name is one provider module in `bin/providers/`: `github.mjs`, `jira.mjs`, `linear.mjs` and `none.mjs`, each a `make({ adapter })` factory over a getter for its adapter. `bin/providers/index.mjs` is the registry (`trackerProviders()`) and the header listing every member of the port. A provider declares what its tracker can do in `can` (`fetch`, `create`, `comment`, `close`, `transition`, `fields`, `parent`) and answers the rest: its part of the `--tracker` flag (`parseFlag()`), what its `tracker.<org>` entry lacks (`configProblems()`), the routing facts (`claims()`, `owns()`, `placeOf()`), whose visibility decides a context-doc link (`linkScope()`), the create and its dry run (`previewCreate()`, `prepareCreate()`, `create()`), `fetch()`, `comment()`, `close()`, and its presence check for `rig init` and `rig doctor` (`check()`). Jira field resolution (`resolveJiraFields()`, `JIRA_SYSTEM_FIELDS`, sprint and components) lives in the Jira provider. Providers return data and throw `TrackerError` or `RigError`; `bin/rig.mjs` does the printing, keeps the ticket body's shape (`ticketBody()`) and the link decision (`linkOrSay()`), and names no tracker kind, which `test/tracker-contract.test.mjs` checks by reading it.
 
-**What is not behind the provider.** Creating a ticket (`createTicket()`, one block per kind), Jira field resolution (`resolveJiraFields()`, `JIRA_SYSTEM_FIELDS`, sprint and components), the `--tracker` flag syntax (`parseTrackerFlag()`), the presence checks in `rig init` and `rig doctor`, and the GitHub key parsing in the close and reopen write-backs all branch on the kind in `bin/rig.mjs`. VCS-host calls go straight to `github()` from about 40 places. The review covers what that costs.
+`trackerOfKey()` in `bin/trackers.mjs` routes a key by what the providers answer: a key that names its own place (`owner/repo#n`) is that provider's; a `PREFIX-n` key goes to the org whose Jira `project` or Linear `team` claims the prefix, else to the one kind the work's orgs keep, else to the one kind the data root keeps. It never guesses between two. `trackerFor()` picks the org for `rig new --ticket`, and `createTicket()` hands the create to that org's provider.
 
-**Adapters and fakes.** Each external module exports a real adapter and an in-memory one: `githubViaGh` and `githubInMemory`, `twgViaCli` and `twgInMemory`, `linearViaApi` and `linearInMemory`. `adapterResolver()` picks the fake when `RIG_FAKE_GITHUB`, `RIG_FAKE_TWG` or `RIG_FAKE_LINEAR` names a JSON state file, and `persistFakeTrackers()` writes the state back. `RIG_FAKE_REMOTES` swaps GitHub clone URLs for a folder of bare repos, so git runs for real without a network. Unit tests feed the real adapters a canned `exec` with answers of the shape the real CLI gives.
+**What is not behind a port yet.** `bin/doctor.mjs` still writes the `twg present` and `Linear API key` lines itself; only the facts behind them come from the providers. VCS-host calls go straight to `github()` from about 40 places. The review covers what that costs.
 
-**The plugin-shaped seam that exists.** Session readers: `readers/claude-code.mjs` and `readers/codex.mjs` each export `meta` and `events`, `bin/sessions.mjs` registers them by host name, and nothing else in `bin/` knows a host. It is the pattern the review proposes for trackers and hosts.
+**Adapters and fakes.** Each external module exports a real adapter and an in-memory one: `githubViaGh` and `githubInMemory`, `twgViaCli` and `twgInMemory`, `linearViaApi` and `linearInMemory`. `adapterResolver()` picks the fake when `RIG_FAKE_GITHUB`, `RIG_FAKE_TWG` or `RIG_FAKE_LINEAR` names a JSON state file, and `persistFakeTrackers()` writes the state back. `RIG_FAKE_REMOTES` swaps GitHub clone URLs for a folder of bare repos, so git runs for real without a network. Unit tests feed the real adapters a canned `exec` with answers of the shape the real CLI gives. `test/tracker-contract.mjs` holds the cases every tracker provider passes, and `test/tracker-contract.test.mjs` runs them over each provider's in-memory adapter and over its real adapter with canned answers.
+
+**The other plugin-shaped seam.** Session readers: `readers/claude-code.mjs` and `readers/codex.mjs` each export `meta` and `events`, `bin/sessions.mjs` registers them by host name, and nothing else in `bin/` knows a host. The tracker port follows the same pattern; the review proposes it for hosts too. Neither loads code from outside the tool (ADR 0006).
 
 ## Prompts, templates and skills
 
@@ -115,7 +117,8 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 | `checkouts.mjs`, `gitfs.mjs` | seam | data root sync and lock; reading git files |
 | `worktrees.mjs`, `remote-env.mjs` | seam | mirrors, worktrees, remote URL, no-prompt env |
 | `github.mjs`, `jira.mjs`, `linear.mjs`, `cli.mjs` | seam | external adapters and their CLI helpers |
-| `trackers.mjs` | routing | key to tracker; one provider object per kind |
+| `trackers.mjs` | routing | key to tracker, by what the providers answer |
+| `providers/` | seam | the tracker port: one provider per kind, and the registry |
 | `sessions.mjs`, `extract.mjs`, `redact.mjs` | seam and pure | agent transcripts, extracts, secret redaction |
 | `version.mjs`, `migrations/` | seam | record format and `rig.json` migrations |
 | `phase.mjs`, `workstate.mjs`, `stages.mjs`, `attempts.mjs`, `next.mjs` | pure | phase, finish state, stacks, attempts, offers |

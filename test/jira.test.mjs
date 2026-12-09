@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { twgViaCli, twgInMemory } from '../bin/jira.mjs'
-import { resolveJiraFields } from '../bin/rig.mjs'
+import { resolveJiraFields } from '../bin/providers/jira.mjs'
 import { makeInstall, readJson } from './harness.mjs'
 
 const canned = reply => {
@@ -362,7 +362,7 @@ test('in-memory adapter: present false makes every call fail like a missing twg'
 
 // ------------------------------------------------- rig.json fields -> what twg is given
 //
-// `resolveJiraFields` is bin/rig.mjs's, but everything it asks about is this module's
+// `resolveJiraFields` is the Jira provider's, but everything it asks about is this module's
 // interface, so it is exercised here against the in-memory adapter. The create-metadata
 // table below is the shape a real Jira answers with: custom fields only. No system field
 // is ever in it (hugoforte/rig#45 — 31 entries for KTLO/Story, every one a

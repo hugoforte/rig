@@ -1,0 +1,131 @@
+// The tracker port's contract (docs/adr/0006-providers-are-ports.md): the cases every provider
+// in bin/providers/ passes, whichever adapter it stands on. Run once per provider over its
+// in-memory adapter and once over the real adapter fed canned answers of the real tool's shape,
+// so a fake that drifts from the adapter it stands in for fails here.
+//
+// `setup()` answers a fresh world each call:
+//   provider             the provider, made over the adapter under test
+//   config               a `tracker.<org>` entry it can create in, with `org` set
+//   flagArg              the argument `rig init --tracker org=<kind>:<arg>` would give it
+//   seed({ title, body })   puts a ticket in the tracker and answers its key
+//   read(key)            { title, body, comments, closed } of a ticket, as the tracker holds it
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+const CAN = ['fetch', 'create', 'comment', 'close', 'transition', 'fields', 'parent']
+
+// What rig.mjs hands a create: the body shape and the link decision are rig's.
+const createInput = config => ({
+  config,
+  summary: 'Make the export resumable',
+  brief: 'The export restarts from zero after a failure.\n\nIt should pick up where it stopped.',
+  fields: [],
+  parent: undefined,
+  ticketBody: (prose, { link }) => [prose, ...(link ? ['', 'The design lives in the work record: work/x/context.md'] : []), '', 'Opened by `rig new x --ticket`.'].join('\n'),
+  linkOrSay: () => true,
+})
+
+// The body a preview shows: a verbatim, indented description where there is one, else the one
+// `body` line a short preview gives.
+function previewedBody (lines) {
+  const at = lines.findIndex(l => /\(markdown, as sent\):$/.test(l))
+  if (at >= 0) return { whole: true, text: lines.slice(at + 1).map(l => l.replace(/^ {4}/, '')).join('\n') }
+  const line = lines.find(l => /^\s+body\s/.test(l))
+  return line ? { whole: false, text: line.replace(/^\s+body\s+/, '') } : null
+}
+
+export function trackerContract (name, setup) {
+  test(`${name}: declares every member of the port its capabilities promise`, () => {
+    const { provider } = setup()
+    assert.equal(typeof provider.kind, 'string')
+    assert.equal(typeof provider.label, 'string')
+    assert.deepEqual(Object.keys(provider.can).sort(), [...CAN].sort())
+    for (const c of CAN) assert.equal(typeof provider.can[c], 'boolean', `can.${c}`)
+    for (const member of ['parseFlag', 'configProblems', 'claims', 'owns', 'placeOf', 'linkScope', 'ignoredOptions']) {
+      assert.equal(typeof provider[member], 'function', member)
+    }
+    assert.equal(typeof provider.fetch === 'function', provider.can.fetch, 'fetch is there exactly when can.fetch')
+    assert.equal(typeof provider.close === 'function', provider.can.close, 'close is there exactly when can.close')
+    assert.equal(typeof provider.comment === 'function', provider.can.comment, 'comment is there exactly when can.comment')
+    for (const member of ['create', 'prepareCreate', 'previewCreate']) {
+      assert.equal(typeof provider[member] === 'function', provider.can.create, `${member} is there exactly when can.create`)
+    }
+    if (provider.can.comment && !provider.can.close) assert.ok(provider.footer, 'a tracker rig comments in and does not close says so in a footer')
+  })
+
+  test(`${name}: a config read from --tracker has no problem for routing`, () => {
+    const { provider, flagArg } = setup()
+    const config = provider.parseFlag('acme', flagArg)
+    assert.equal(config.kind, provider.kind)
+    assert.deepEqual(provider.configProblems(config, 'acme'), [])
+  })
+
+  test(`${name}: the config a create uses has no problem, and one with nothing in it names the org`, () => {
+    const { provider, config } = setup()
+    assert.deepEqual(provider.configProblems(config, config.org, { create: true }), [])
+    for (const problem of provider.configProblems({ kind: provider.kind }, 'acme', { create: true })) assert.match(problem, /acme/)
+  })
+
+  test(`${name}: fetch answers the title and body of a ticket`, t => {
+    const { provider, seed } = setup()
+    if (!provider.can.fetch) return t.skip('cannot fetch')
+    const key = seed({ title: 'A bug', body: 'Steps to reproduce' })
+    assert.deepEqual(provider.fetch(key, {}), { title: 'A bug', body: 'Steps to reproduce' })
+  })
+
+  test(`${name}: create answers a key it owns, and the tracker holds the ticket it sent`, t => {
+    const { provider, config, read } = setup()
+    if (!provider.can.create) return t.skip('cannot create')
+    const input = createInput(config)
+    const key = provider.create(input)
+    assert.ok(provider.owns(key), `${key} is ${provider.label}'s shape`)
+    const made = read(key)
+    assert.equal(made.title, input.summary)
+    assert.match(made.body, /The design lives in the work record/)
+    if (provider.can.fetch) assert.equal(provider.fetch(key, {}).title, input.summary)
+  })
+
+  test(`${name}: create sends what previewCreate shows, and prepareCreate writes nothing until sent`, t => {
+    const { provider, config, read } = setup()
+    if (!provider.can.create) return t.skip('cannot create')
+    const input = createInput(config)
+    const lines = provider.previewCreate(input)
+    assert.ok(lines.length > 0 && lines.every(l => typeof l === 'string'))
+    assert.ok(lines.some(l => l.includes(input.summary)), 'the preview names the title')
+    const { doing, send } = provider.prepareCreate(input)
+    assert.match(doing, /\S/)
+    const key = send()
+    const shown = previewedBody(lines)
+    assert.ok(shown, 'the preview shows the body')
+    const sent = read(key).body
+    if (shown.whole) assert.equal(sent, shown.text)
+    else assert.ok(sent.startsWith(shown.text), `"${sent}" starts with what the preview showed`)
+  })
+
+  test(`${name}: a comment is recorded on the ticket`, t => {
+    const { provider, seed, read } = setup()
+    if (!provider.can.comment) return t.skip('cannot comment')
+    const key = seed({ title: 'A bug', body: 'b' })
+    provider.comment(key, '`rig close` ran.\n\n- acme/app: https://example.invalid/pull/1', {})
+    assert.deepEqual(read(key).comments, ['`rig close` ran.\n\n- acme/app: https://example.invalid/pull/1'])
+  })
+
+  test(`${name}: close closes the ticket`, t => {
+    const { provider, seed, read } = setup()
+    if (!provider.can.close) return t.skip('cannot close')
+    const key = seed({ title: 'A bug', body: 'b' })
+    assert.equal(read(key).closed, false)
+    provider.close(key)
+    assert.equal(read(key).closed, true)
+  })
+
+  test(`${name}: a key it owns is placed by its org's config, or names its own place and scope`, () => {
+    const { provider, config, seed } = setup()
+    if (!provider.can.comment) return
+    const key = seed({ title: 'A bug', body: 'b' })
+    assert.ok(provider.owns(key))
+    const place = provider.placeOf(key)
+    if (place) assert.equal(provider.linkScope(key), place)
+    else assert.equal(provider.claims(config), key.slice(0, key.indexOf('-')), 'a key no place names is claimed by the prefix in its org\'s config')
+  })
+}
