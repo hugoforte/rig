@@ -22,9 +22,10 @@
 //                        nothing written until `send()`
 //   create(input)        optional, where `can.create`: the new key
 //   fetch(key, route), comment(key, body, route), close(key)   optional, each where `can` says so
-//   transition(key, path, route)   optional, where `can.transition`: moves the ticket along
-//                        `path`, the states `tracker.<org>.transitions` maps a moment to
-//                        (transitions.mjs, ADR 0007), and answers { from, to, hops }; a state
+//   transition(key, moment, route)   optional, where `can.transition`: moves the ticket forward
+//                        along the path `route.config.transitions` maps `moment` to
+//                        (transitions.mjs, ADR 0007), and answers { from, to, hops, stays },
+//                        `stays` the line where it was past the path and left alone; a state
 //                        it cannot reach is a TrackerError naming where the ticket is
 //   configProblems also says what `transitions` gets wrong, and refuses it outright where the
 //   tracker cannot transition, so a map is never silently ignored

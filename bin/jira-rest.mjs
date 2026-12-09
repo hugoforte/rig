@@ -24,7 +24,8 @@
 //   fieldMetadata(project, type)                 [{ id, name, allowedValues }], system fields too
 //   projectComponents(project)                   [{ id, name }]
 //   activeSprintId(boardId)                      the board's active sprint id, or null
-//   status(key)                                  the name of the status the ticket is in
+//   status(key)                                  { name, initial } of the status the ticket is
+//                                                in, `initial` for Jira's "new" category
 //   transitions(key)                             [{ id, to }] the transitions Jira offers from there
 //   transition(key, id)                          takes one of them
 // Descriptions and comments are given as markdown, as to twg, and sent as ADF
@@ -187,13 +188,16 @@ export function jiraViaRest ({ request, site, credentials, sites = () => [] }) {
       return page.values.find(s => s.state === 'active')?.id ?? null
     },
     status (key) {
-      const name = get(`/rest/api/3/issue/${enc(key)}?fields=status`)?.fields?.status?.name
-      return typeof name === 'string' ? name : fail(`could not read ${key}'s status from Jira's answer`)
+      const status = get(`/rest/api/3/issue/${enc(key)}?fields=status`)?.fields?.status
+      if (typeof status?.name !== 'string') fail(`could not read ${key}'s status from Jira's answer`)
+      return { name: status.name, initial: status.statusCategory?.key === 'new' }
     },
+    // A transition's own name is not where it leads, so one without `to.name` is not guessed at.
     transitions (key) {
       const list = get(`/rest/api/3/issue/${enc(key)}/transitions`)?.transitions
       if (!Array.isArray(list)) fail(`could not read ${key}'s transitions from Jira's answer`)
-      return list.map(t => ({ id: String(t.id), to: t.to?.name ?? t.name }))
+      return list.map(t => typeof t.to?.name === 'string' ? { id: String(t.id), to: t.to.name }
+        : fail(`could not read where transition ${t.id} (${t.name}) of ${key} leads, from Jira's answer`))
     },
     transition (key, id) {
       call('POST', `/rest/api/3/issue/${enc(key)}/transitions`, { transition: { id: String(id) } })

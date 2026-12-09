@@ -111,7 +111,7 @@ test('jiraViaRest: a --field value reaches Jira as JSON when it reads as JSON, a
 test('jiraViaRest: status and transitions are read, and a transition is posted by id', () => {
   const { jira, issues, calls } = rest()
   issues['PROJ-1'] = { title: 't', body: null, comments: [], status: 'To Do' }
-  assert.equal(jira.status('PROJ-1'), 'To Do')
+  assert.deepEqual(jira.status('PROJ-1'), { name: 'To Do', initial: true })
   const offered = jira.transitions('PROJ-1')
   assert.deepEqual(offered, [{ id: '21', to: 'In Progress' }])
   jira.transition('PROJ-1', offered[0].id)
@@ -122,6 +122,13 @@ test('jiraViaRest: status and transitions are read, and a transition is posted b
     'POST /rest/api/3/issue/PROJ-1/transitions',
   ])
   assert.deepEqual(calls[2].body, { transition: { id: '21' } })
+  assert.deepEqual(jira.status('PROJ-1'), { name: 'In Progress', initial: false })
+})
+
+test('jiraViaRest: a transition with no to.name is not taken to lead where its own name says', () => {
+  const request = () => ({ status: 200, text: JSON.stringify({ transitions: [{ id: '31', name: 'Done' }] }) })
+  const jira = jiraViaRest({ request, site: 'acme.atlassian.net', credentials: creds })
+  assert.throws(() => jira.transitions('PROJ-1'), /could not read where transition 31 \(Done\) of PROJ-1 leads, from Jira's answer/)
 })
 
 test('jiraViaRest: field metadata follows its pages', () => {

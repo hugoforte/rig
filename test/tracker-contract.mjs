@@ -143,11 +143,14 @@ export function trackerContract (name, setup) {
     assert.deepEqual(comments, [asHeld(comments[0], body)])
   })
 
-  test(`${name}: transition moves a ticket to the last state of a path, and says from where`, t => {
+  // The route a close hands a transition: the org's config, with its map.
+  const mappedRoute = (config, transitions) => ({ org: config.org, config: { ...config, transitions } })
+
+  test(`${name}: transition moves a ticket to the last state of the moment's path, and says from where`, t => {
     const { provider, config, seed, read } = setup()
     if (!provider.can.transition) return t.skip('cannot transition')
     const key = seed({ title: 'A bug', body: 'b' })
-    const moved = provider.transition(key, ['In Progress', 'In Review'], { org: config.org, config })
+    const moved = provider.transition(key, 'prOpened', mappedRoute(config, { prOpened: ['To Do', 'In Progress', 'In Review'] }))
     assert.equal(moved.from, 'To Do')
     assert.equal(moved.to, 'In Review')
     assert.equal(moved.hops.at(-1), 'In Review')
@@ -158,15 +161,28 @@ export function trackerContract (name, setup) {
     const { provider, config, seed, read } = setup()
     if (!provider.can.transition) return t.skip('cannot transition')
     const key = seed({ title: 'A bug', body: 'b', status: 'Done' })
-    assert.deepEqual(provider.transition(key, ['In Review', 'done'], { org: config.org, config }), { from: 'Done', to: 'Done', hops: [] })
+    assert.deepEqual(provider.transition(key, 'landed', mappedRoute(config, { landed: ['In Review', 'done'] })), { from: 'Done', to: 'Done', hops: [] })
     assert.equal(read(key).status, 'Done')
+  })
+
+  test(`${name}: transition moves forward only, leaving a ticket a later moment maps where it is`, t => {
+    const { provider, config, seed, read } = setup()
+    if (!provider.can.transition) return t.skip('cannot transition')
+    const map = { started: ['To Do', 'In Progress'], prOpened: 'In Review', landed: 'Done' }
+    const review = seed({ title: 'A bug', body: 'b', status: 'In Review' })
+    assert.deepEqual(provider.transition(review, 'started', mappedRoute(config, map)),
+      { from: 'In Review', to: 'In Review', hops: [], stays: `${review} is past In Progress (In Review), not moved` })
+    assert.equal(read(review).status, 'In Review')
+    const done = seed({ title: 'A bug', body: 'b', status: 'Done' })
+    assert.equal(provider.transition(done, 'prOpened', mappedRoute(config, map)).stays, `${done} is past In Review (Done), not moved`)
+    assert.equal(read(done).status, 'Done')
   })
 
   test(`${name}: transition to a state the tracker cannot reach is a tracker failure naming where the ticket is`, t => {
     const { provider, config, seed, read } = setup()
     if (!provider.can.transition) return t.skip('cannot transition')
     const key = seed({ title: 'A bug', body: 'b' })
-    assert.throws(() => provider.transition(key, ['Shipped'], { org: config.org, config }), e => {
+    assert.throws(() => provider.transition(key, 'landed', mappedRoute(config, { landed: 'Shipped' })), e => {
       assert.ok(e instanceof TrackerError, e.message)
       assert.match(e.message, new RegExp(`${key} is in "To Do"`))
       assert.match(e.message, /"Shipped"/)

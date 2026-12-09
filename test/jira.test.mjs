@@ -49,7 +49,7 @@ test('twg adapter: status and transitions read twg 1.4.7 answers, and a transiti
     }
     return '{}'
   })
-  assert.equal(twg.status('PROJ-7'), 'Backlog')
+  assert.deepEqual(twg.status('PROJ-7'), { name: 'Backlog', initial: true })
   assert.deepEqual(twg.transitions('PROJ-7'), [{ id: '11', to: 'Parked' }, { id: '21', to: 'To Do' }])
   twg.transition('PROJ-7', '21')
   assert.deepEqual(calls, [
@@ -58,6 +58,13 @@ test('twg adapter: status and transitions read twg 1.4.7 answers, and a transiti
     ['jira', 'workitem', 'transition', '--id', 'PROJ-7', '--transition-id', '21', '-o', 'json', '--output-summary', 'none'],
   ])
   assert.throws(() => canned(() => '{"data":{}}').twg.transitions('PROJ-7'), /could not read PROJ-7's transitions from twg's JSON/)
+  const started = canned(() => JSON.stringify({ data: [{ status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } }] })).twg
+  assert.deepEqual(started.status('PROJ-7'), { name: 'In Progress', initial: false })
+})
+
+test('twg adapter: a transition with no toName is not taken to lead where its own name says', () => {
+  const { twg } = canned(() => JSON.stringify({ data: { transitions: [{ id: '31', name: 'Done' }] } }))
+  assert.throws(() => twg.transitions('PROJ-7'), /could not read where transition 31 \(Done\) of PROJ-7 leads, from twg's JSON/)
 })
 
 test('twg adapter: getIssue reads summary and description from the issue fields', () => {

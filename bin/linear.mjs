@@ -6,8 +6,9 @@
 //   getIssue(key)                           { title, body } of the issue `ABC-123` names
 //   createIssue({ team, title, description })   the new issue's key, in the team whose key is `team`
 //   commentIssue(key, body)                 a markdown comment on the issue
-//   workflow(key)                           { state, states: [{ id, name }] }: the state the issue
-//                                           is in, and every state of its team
+//   workflow(key)                           { state, type, states: [{ id, name }] }: the state the
+//                                           issue is in, its type (backlog, unstarted, started,
+//                                           …), and every state of its team
 //   setState(key, stateId)                  puts the issue in that state
 // Every call but present() throws LinearError when there is no key or the call fails.
 //
@@ -54,7 +55,7 @@ const ISSUE = 'query Issue($id: String!) { issue(id: $id) { id identifier title 
 const TEAM = 'query Team($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }'
 const CREATE = 'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }'
 const COMMENT = 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }'
-const WORKFLOW = 'query Workflow($id: String!) { issue(id: $id) { id state { name } team { states { nodes { id name } } } } }'
+const WORKFLOW = 'query Workflow($id: String!) { issue(id: $id) { id state { name type } team { states { nodes { id name } } } } }'
 const UPDATE = 'mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }'
 
 // `post` answers one request; `apiKey` is asked at each call, so a key added mid-run is used and
@@ -111,7 +112,7 @@ export function linearViaApi ({ post, apiKey }) {
       const found = request(WORKFLOW, { id: key }).issue || fail(`${key}: Linear has no such issue`)
       const states = found.team?.states?.nodes
       if (typeof found.state?.name !== 'string' || !Array.isArray(states)) fail(`could not read ${key}'s state and its team's states from Linear's answer`)
-      return { state: found.state.name, states: states.map(s => ({ id: s.id, name: s.name })) }
+      return { state: found.state.name, type: found.state.type, states: states.map(s => ({ id: s.id, name: s.name })) }
     },
     setState (key, stateId) {
       const { id } = issue(key)
@@ -122,6 +123,8 @@ export function linearViaApi ({ post, apiKey }) {
 
 // The workflow states an in-memory Linear team has when a test gives none.
 export const FAKE_STATES = ['To Do', 'In Progress', 'In Review', 'Done']
+// The type Linear gives each of those, and a Backlog state a test may add; any other is started.
+export const FAKE_STATE_TYPES = { Backlog: 'backlog', 'To Do': 'unstarted', 'In Progress': 'started', 'In Review': 'started', Done: 'completed' }
 
 // Canned Linear for tests. `state` is mutated in place: { present, teams: ['ABC'],
 // issues: { KEY: { title, body, comments, state } }, states: [name], failTransitions }. An issue
@@ -151,7 +154,8 @@ export function linearInMemory (state) {
     },
     workflow (key) {
       guard()
-      return { state: issue(key).state ?? 'To Do', states: (state.states ?? FAKE_STATES).map(name => ({ id: `state ${name}`, name })) }
+      const at = issue(key).state ?? 'To Do'
+      return { state: at, type: FAKE_STATE_TYPES[at] ?? 'started', states: (state.states ?? FAKE_STATES).map(name => ({ id: `state ${name}`, name })) }
     },
     setState (key, stateId) {
       guard()

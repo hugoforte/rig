@@ -1743,7 +1743,7 @@ function plannedMove (key, route, tracker, moment, carriers) {
     return found.ids.length ? { key, skip: `not moving ${key}: ${stillCarry(found.ids)}`, warn: false }
       : { key, skip: `not moving ${key}: ${mayCarry(found.unknown)}`, warn: true }
   }
-  return { key, route, tracker, path }
+  return { key, route, tracker, moment, path }
 }
 
 // The moves `moment` asks of a work's tickets (`keys`, the work's own by default).
@@ -1760,14 +1760,16 @@ function plannedMoves (cfg, work, moment, keys = work.tickets || []) {
   })
 }
 
-// Makes each move and says what moved. A tracker failure is a warning: a move is a write-back,
-// never a reason for the command to stop.
+// Makes each move and says what it did: a ticket past the path is left where it is, since rig
+// moves forward only. A tracker failure is a warning: a move is a write-back, never a reason for
+// the command to stop.
 function moveTickets (moves) {
   for (const m of moves) {
     if (m.skip) { (m.warn ? warn : step)(m.skip); continue }
     let moved = null
-    const failed = trackerFailure(() => { moved = m.tracker.transition(m.key, m.path, m.route) })
+    const failed = trackerFailure(() => { moved = m.tracker.transition(m.key, m.moment, m.route) })
     if (failed) warn(`${m.key}: could not move to ${m.path.at(-1)} (${failed})`)
+    else if (moved.stays) step(moved.stays)
     else if (!moved.hops.length) step(`${m.key} is already in ${moved.to}`)
     else step(`moved ${m.key}: ${[moved.from, ...moved.hops].join(' -> ')}`)
   }

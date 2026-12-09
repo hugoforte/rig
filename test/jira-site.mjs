@@ -7,7 +7,7 @@
 // components: [{ id, name }], sprints: { boardId: [{ id, state }] }, accountId, workflow }.
 // Every request is recorded in `calls` as { method, path, body, auth }. An issue's `status` is
 // the name of its status, "To Do" when unset.
-import { FAKE_WORKFLOW } from '../bin/jira.mjs'
+import { FAKE_WORKFLOW, FAKE_INITIAL } from '../bin/jira.mjs'
 
 const json = (status, body) => ({ status, text: body === undefined ? '' : JSON.stringify(body) })
 const notFound = () => json(404, { errorMessages: ['Issue does not exist or you do not have permission to see it.'], errors: {} })
@@ -36,7 +36,9 @@ export function cannedJiraSite (world = {}) {
     if ((m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(path)) && req.method === 'GET') {
       const found = issues[m[1]]
       if (!found) return notFound()
-      const status = { self: `${url.origin}/rest/api/3/status/10000`, name: found.status ?? 'To Do', id: '10000', statusCategory: { key: 'new', name: 'To Do' } }
+      const name = found.status ?? 'To Do'
+      const category = FAKE_INITIAL.includes(name) ? { key: 'new', name: 'To Do' } : name === 'Done' ? { key: 'done', name: 'Done' } : { key: 'indeterminate', name: 'In Progress' }
+      const status = { self: `${url.origin}/rest/api/3/status/3`, name, id: '3', statusCategory: category }
       return json(200, { id: '10000', key: m[1], fields: { summary: found.title, description: found.body, status } })
     }
     // The transitions offered from a ticket's status, by the workflow `world.workflow` (else

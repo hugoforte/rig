@@ -1,14 +1,18 @@
 // Ticket transitions an org opts into (docs/adr/0007-opt-in-ticket-transitions.md): what
-// `tracker.<org>.transitions` may say, the path it maps a moment to, and the walk along that
-// path that every tracker with a transition graph shares. Pure: the tracker's reads and moves are
-// passed in.
+// `tracker.<org>.transitions` may say, the path it maps a moment to, where a ticket stands against
+// the whole map, and the walk along a path that every tracker with a transition graph shares.
+// Pure: the tracker's reads and moves are passed in.
 import { TrackerError } from '../errors.mjs'
 
-// rig's moments, in the order a work meets them: `rig new` binds a ticket, `rig pr` opens the
-// work's PR, `rig close` finds every PR merged.
+// rig's moments, in the order a work meets them: `rig new` or `rig ticket` binds a ticket,
+// `rig pr` opens the work's PR, `rig close` finds every PR merged.
 export const MOMENTS = ['started', 'prOpened', 'landed']
 
+// Each moment as a footer says it.
+const WHEN = { started: 'when a work starts on it', prOpened: 'when its pull request opens', landed: 'when the work lands' }
+
 const isState = s => typeof s === 'string' && s.trim() !== ''
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()
 
 // What `transitions` gets wrong, as sentences. `can` is whether the provider moves tickets at all;
 // one that cannot has every map refused, so a map is never silently ignored.
@@ -25,6 +29,12 @@ export function transitionProblems (config, org, { can, label }) {
       problems.push(`tracker for ${org} has transitions.${moment} in rig.json, which is not a moment rig knows: ${MOMENTS.join(', ')}`)
     } else if (Array.isArray(target) ? !target.length || !target.every(isState) : !isState(target)) {
       problems.push(`tracker for ${org} has transitions.${moment} in rig.json that is not a state name or a list of them, such as "In Progress" or ["To Do", "In Progress"]`)
+    } else {
+      // A path that names a state twice walks in a circle, and which of the two the ticket is at
+      // cannot be told.
+      const path = [target].flat().map(s => s.trim())
+      const twice = path.find((s, i) => path.findIndex(t => same(t, s)) !== i)
+      if (twice) problems.push(`tracker for ${org} has transitions.${moment} in rig.json that names "${twice}" twice: a path names each state once`)
     }
   }
   return problems
@@ -38,6 +48,9 @@ export function transitionPath (config, moment) {
   return (Array.isArray(target) ? target : [target]).map(s => String(s).trim())
 }
 
+// The moments `config` maps, in order.
+export const mappedMoments = config => MOMENTS.filter(m => transitionPath(config, m))
+
 // The map as doctor says it: `started -> In Progress, landed -> To Do > Done`. Null when unset.
 export function describeTransitions (config) {
   const map = config?.transitions
@@ -46,36 +59,72 @@ export function describeTransitions (config) {
   return said.length ? said.join(', ') : null
 }
 
-const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()
+// When the org has rig move a ticket, as a footer's clause: "when a work starts on it, when its
+// pull request opens and when the work lands". Null for an org that maps no moment.
+export function movesWhen (config) {
+  const said = mappedMoments(config).map(m => WHEN[m])
+  return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said.at(-1)}` : said[0] ?? null
+}
 
-// Walks a ticket along `path` from the status it is in. `status()` answers that status by name;
-// `offered()` the transitions the tracker offers from it, as [{ id, to }] with `to` the status a
-// transition leads to; `move(t)` takes one of them. At the last state already, nothing moves.
-// Otherwise the walk starts after the current status where the path holds it, and from the
-// path's start where it does not, and takes at each step the first remaining state on the path
-// the tracker offers, so a hop the ticket has already passed is skipped. A step with none of them
-// offered is a TrackerError naming where the ticket is and what it could reach.
-// Answers { from, to, hops }: the status it was in, the one it is in, and each it moved to.
-export function walkTransitions (key, path, { status, offered, move }) {
-  const from = status()
+// Where a ticket in `current` ({ name, initial }, `initial` when the tracker counts the status as
+// not yet started) stands against `moment`'s path, which `config` maps. rig moves forward only,
+// along a path the org named, so a ticket a person or the tracker's automation took further is
+// left where it is:
+// - in the path's last state: `{ already: true }`;
+// - in an earlier state of the path: `{ remaining }`, the states after it;
+// - on the path of this moment or a later one, at or past the target there, or on a later path
+//   that does not hold the target at all: `{ stays }`, the line that says it is past;
+// - in a state another mapped path names, before the target: `{ remaining }`, the whole path;
+// - in a state no mapped path names: the whole path when the status is an initial one, and
+//   `{ stays }` otherwise, since a ticket in a state the org never mapped is somewhere rig was
+//   not told about.
+export function planTransition (key, config, moment, current) {
+  const path = transitionPath(config, moment)
   const last = path.at(-1)
-  if (same(from, last)) return { from, to: from, hops: [] }
-  let remaining = path.slice(path.findIndex(s => same(s, from)) + 1)
+  const at = current.name
+  if (same(at, last)) return { already: true }
+  const here = path.findIndex(s => same(s, at))
+  if (here >= 0) return { remaining: path.slice(here + 1) }
+  const past = `${key} is past ${last} (${at}), not moved`
+  for (const later of MOMENTS.slice(MOMENTS.indexOf(moment) + 1)) {
+    const other = transitionPath(config, later)
+    if (!other) continue
+    const i = other.findIndex(s => same(s, at))
+    if (i < 0) continue
+    const target = other.findIndex(s => same(s, last))
+    if (target < 0 || i >= target) return { stays: past }
+  }
+  const named = mappedMoments(config).some(m => transitionPath(config, m).some(s => same(s, at)))
+  if (named || current.initial) return { remaining: path }
+  return { stays: `${key} is in ${at}, which no transitions path in rig.json names and which is not a starting state, not moved` }
+}
+
+// Walks a ticket along `moment`'s path from the status it is in, as `planTransition` places it.
+// `status()` answers { name, initial }; `offered()` the transitions the tracker offers from it, as
+// [{ id, to }] with `to` the status a transition leads to; `move(t)` takes one of them. Each step
+// is to the next state on the path, which the tracker must offer: a walk never jumps past a state
+// the org named. A step it does not offer is a TrackerError naming where the ticket is and what it
+// could reach. Answers { from, to, hops, stays }: the status it was in, the one it is in, each it
+// moved to, and, where it was left alone, the line that says so.
+export function walkTransitions (key, config, moment, { status, offered, move }) {
+  const current = status()
+  const from = current.name
+  const plan = planTransition(key, config, moment, current)
+  if (plan.already) return { from, to: from, hops: [] }
+  if (plan.stays) return { from, to: from, hops: [], stays: plan.stays }
   let at = from
   const hops = []
-  while (remaining.length) {
+  for (const next of plan.remaining) {
     const options = offered()
-    const i = remaining.findIndex(s => options.some(o => same(o.to, s)))
-    if (i < 0) {
+    const t = options.find(o => same(o.to, next))
+    if (!t) {
       const can = [...new Set(options.map(o => o.to))]
-      throw new TrackerError(`${key} is in "${at}", and no transition from there leads to ${remaining.map(s => `"${s}"`).join(' or ')}` +
+      throw new TrackerError(`${key} is in "${at}", and no transition from there leads to "${next}"` +
         ` (it can go to ${can.length ? can.map(s => `"${s}"`).join(', ') : 'nothing'})${hops.length ? `; it moved to ${hops.map(s => `"${s}"`).join(', then ')} first` : ''}`)
     }
-    const t = options.find(o => same(o.to, remaining[i]))
     move(t)
     at = t.to
     hops.push(t.to)
-    remaining = remaining.slice(i + 1)
   }
   return { from, to: at, hops }
 }

@@ -11,6 +11,7 @@ import path from 'node:path'
 
 import { readJson } from './harness.mjs'
 import { billingInstall } from './billing-install.mjs'
+import { FAKE_WORKFLOW } from '../bin/jira.mjs'
 
 const m = billingInstall('rig-transitions-')
 const { dataRoot, rig, gitMust, github, commitWork, seedPr, worktree, cleanup } = m
@@ -70,11 +71,35 @@ test('rig new --ticket creates the ticket and moves it to the started state', ()
 test('a ticket another open work carries is not moved, and the line says which work', () => {
   seed('PROJ-20', 'In Review')
   assert.equal(rig(['new', 'holder', '--key', 'PROJ-20', '--type', 'feat']).code, 0)
-  editTwg(s => { s.issues['PROJ-20'].status = 'In Review' })
   const r = rig(['new', 'second', '--key', 'PROJ-20', '--type', 'feat'])
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /not moving PROJ-20: holder still carries it/)
   assert.equal(status('PROJ-20'), 'In Review')
+})
+
+test('rig new leaves a ticket a person already took to In Review where it is: rig moves forward only', () => {
+  setTracker(MAPPED)
+  seed('PROJ-21', 'In Review')
+  const r = rig(['new', 'reviewed-already', '--key', 'PROJ-21', '--type', 'feat'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /PROJ-21 is past In Progress \(In Review\), not moved/)
+  assert.equal(status('PROJ-21'), 'In Review')
+})
+
+test('rig pr leaves a ticket the tracker\'s automation already put in Done where it is', () => {
+  setTracker(MAPPED)
+  seed('PROJ-22')
+  pushed('automated', 'PROJ-22')
+  // A workflow that lets Done go back to In Review, so only rig's own rule keeps it there.
+  editTwg(s => { s.issues['PROJ-22'].status = 'Done'; s.workflow = { ...FAKE_WORKFLOW, Done: ['In Review', 'To Do'] } })
+  try {
+    const r = rig(['pr', '--work', 'automated'])
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.out, /PROJ-22 is past In Review \(Done\), not moved/)
+  } finally {
+    editTwg(s => { delete s.workflow })
+  }
+  assert.equal(status('PROJ-22'), 'Done')
 })
 
 test('a transition the tracker refuses is a warning, and rig new still makes the work', () => {

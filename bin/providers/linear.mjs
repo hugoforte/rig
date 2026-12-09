@@ -2,12 +2,15 @@
 // org whose `team` claims its prefix; `team` is optional for comments and reads, and needed to
 // create. rig comments on a Linear issue, and moves it only where the org maps rig's moments to
 // its team's states in `transitions` (ADR 0007): Linear has no transition graph, so the issue is
-// put in the path's last state directly. A created issue carries the whole brief and always links
-// the context doc, as a Jira ticket does: a Linear workspace's readers may have no access to the
-// data root either.
+// put in the path's last state directly, forward only, as a Jira ticket is walked. A created
+// issue carries the whole brief and always links the context doc, as a Jira ticket does: a Linear
+// workspace's readers may have no access to the data root either.
 import { RigError, TrackerError } from '../errors.mjs'
 import { isProjectKey } from './keys.mjs'
-import { transitionProblems } from './transitions.mjs'
+import { planTransition, transitionPath, transitionProblems } from './transitions.mjs'
+
+// The state types Linear gives an issue nobody has started on.
+const INITIAL_TYPES = ['triage', 'backlog', 'unstarted']
 
 export const kind = 'linear'
 
@@ -61,13 +64,16 @@ export function make ({ adapter } = {}) {
     create: input => prepareCreate(input).send(),
     fetch: key => adapter().getIssue(key),
     comment: (key, body) => adapter().commentIssue(key, body),
-    // To the path's last state, by name among the team's states; the hops before it are for
+    // To the last state of the path the org's map gives `moment`, by name among the team's
+    // states, where `planTransition` finds the issue behind it; the hops before it are for
     // trackers with a transition graph, which Linear has not.
-    transition (key, path) {
+    transition (key, moment, route) {
       const a = adapter()
-      const { state, states } = a.workflow(key)
-      const last = path.at(-1)
-      if (same(state, last)) return { from: state, to: state, hops: [] }
+      const { state, type, states } = a.workflow(key)
+      const plan = planTransition(key, route.config, moment, { name: state, initial: INITIAL_TYPES.includes(type) })
+      if (plan.already) return { from: state, to: state, hops: [] }
+      if (plan.stays) return { from: state, to: state, hops: [], stays: plan.stays }
+      const last = transitionPath(route.config, moment).at(-1)
       const target = states.find(s => same(s.name, last))
       if (!target) throw new TrackerError(`${key} is in "${state}", and its team has no state "${last}" (it has ${states.map(s => `"${s.name}"`).join(', ') || 'none'})`)
       a.setState(key, target.id)

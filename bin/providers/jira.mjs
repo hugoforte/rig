@@ -2,9 +2,10 @@
 // (bin/jira.mjs, docs/adr/0001-jira-via-twg.md), the default when `via` is absent, or `rest`
 // (bin/jira-rest.mjs, Jira Cloud's REST API at the org's `site`). A `PROJ-123` key is placed by
 // the org whose `project` claims its prefix. rig comments on a Jira ticket, and moves it only
-// where the org maps rig's moments to its own states in `transitions` (ADR 0007), by the
-// transitions Jira offers toward each named state. A created ticket carries the whole brief and always links the context
-// doc, since its readers may have no access to the data root and the link is no leak there.
+// where the org maps rig's moments to its own states in `transitions` (ADR 0007), one step at a
+// time by the transitions Jira offers. A created ticket carries the whole brief and always links
+// the context doc, since its readers may have no access to the data root and the link is no leak
+// there.
 import { RigError, TrackerError } from '../errors.mjs'
 import { fieldValue } from '../jira.mjs'
 import { isJiraSite } from '../jira-rest.mjs'
@@ -242,10 +243,11 @@ export function make ({ adapter = {} } = {}) {
     // names the fix.
     fetch: (key, route) => reach(route, key).getIssue(key),
     comment: (key, body, route) => reach(route, key).commentIssue(key, body),
-    // Along `path` (transitions.mjs), by the transitions Jira offers at each step.
-    transition (key, path, route) {
+    // Along the path the org's map gives `moment` (transitions.mjs), by the transitions Jira
+    // offers at each step.
+    transition (key, moment, route) {
       const a = reach(route, key)
-      return walkTransitions(key, path, { status: () => a.status(key), offered: () => a.transitions(key), move: t => a.transition(key, t.id) })
+      return walkTransitions(key, route.config, moment, { status: () => a.status(key), offered: () => a.transitions(key), move: t => a.transition(key, t.id) })
     },
     via: config => VIA_LABEL[viaOf(config)] ?? `"${viaOf(config)}"`,
     // One answer per way in (and per site), asked once per run.

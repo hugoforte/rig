@@ -9,8 +9,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackerContract } from './tracker-contract.mjs'
 import { githubViaGh, githubInMemory } from '../bin/github.mjs'
-import { twgViaCli, twgInMemory, FAKE_WORKFLOW } from '../bin/jira.mjs'
-import { linearViaApi, linearInMemory, FAKE_STATES } from '../bin/linear.mjs'
+import { twgViaCli, twgInMemory, FAKE_WORKFLOW, FAKE_INITIAL } from '../bin/jira.mjs'
+import { linearViaApi, linearInMemory, FAKE_STATES, FAKE_STATE_TYPES } from '../bin/linear.mjs'
 import { make as makeGithub } from '../bin/providers/github.mjs'
 import { make as makeJira } from '../bin/providers/jira.mjs'
 import { jiraViaRest, jiraRestInMemory } from '../bin/jira-rest.mjs'
@@ -27,6 +27,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const answer = r => (typeof r === 'string' ? { status: 0, stdout: r, stderr: '' } : { status: r.code, stdout: r.out || '', stderr: r.err || '' })
 // The value after `flag` in an argument list.
 const arg = (args, flag) => args[args.indexOf(flag) + 1]
+// A Jira status's category, as twg and the REST API give it.
+const category = status => (FAKE_INITIAL.includes(status) ? { key: 'new', name: 'To Do' }
+  : status === 'Done' ? { key: 'done', name: 'Done' } : { key: 'indeterminate', name: 'In Progress' })
 
 // ------------------------------------------------------------------ GitHub
 
@@ -110,7 +113,7 @@ trackerContract('jira over twgInMemory', () => {
 trackerContract('jira over twgViaCli with canned twg answers', () => {
   const issues = {}
   const adf = text => ({ type: 'doc', version: 1, content: text.split('\n\n').map(p => ({ type: 'paragraph', content: [{ type: 'text', text: p }] })) })
-  const offered = found => (FAKE_WORKFLOW[found.status] || []).map((to, i) => ({ id: String(11 + i * 10), name: `Move to ${to}`, toName: to, category: 'To Do' }))
+  const offered = found => (FAKE_WORKFLOW[found.status] || []).map((to, i) => ({ id: String(11 + i * 10), name: `Move to ${to}`, toName: to, category: category(to).name }))
   const exec = args => {
     const [area, noun, verb, sub] = args
     if (area === '--version') return answer('1.3.3')
@@ -125,7 +128,7 @@ trackerContract('jira over twgViaCli with canned twg answers', () => {
       const found = issues[sub]
       if (!found) return answer({ code: 1, err: 'HTTP 404: Issue does not exist or you do not have permission to see it.' })
       if (arg(args, '--fields') === 'status') {
-        return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '10001', key: sub, status: { name: found.status, id: '3', statusCategory: { key: 'new', name: 'To Do' } } }] }))
+        return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '10001', key: sub, status: { name: found.status, id: '3', statusCategory: category(found.status) } }] }))
       }
       return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ key: sub, summary: found.title, description: adf(found.body) }] }))
     }
@@ -251,7 +254,7 @@ trackerContract('linear over linearViaApi with a canned GraphQL server', () => {
       const found = issues[variables.id]
       if (!found) return { status: 200, text: JSON.stringify({ errors: [{ message: 'Entity not found: Issue' }] }) }
       if (/team \{ states/.test(query)) {
-        return data({ issue: { id: found.id, state: { name: found.state }, team: { states: { nodes: FAKE_STATES.map(s => ({ id: `state-${s}-uuid`, name: s })) } } } })
+        return data({ issue: { id: found.id, state: { name: found.state, type: FAKE_STATE_TYPES[found.state] ?? 'started' }, team: { states: { nodes: FAKE_STATES.map(s => ({ id: `state-${s}-uuid`, name: s })) } } } })
       }
       return data({ issue: { id: found.id, identifier: variables.id, title: found.title, description: found.body } })
     }

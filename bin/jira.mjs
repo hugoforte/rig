@@ -23,7 +23,8 @@
 //   fieldMetadata(project, type)                  [{ id, name }] for `--field` by name
 //   projectComponents(project)                    [{ id, name }] the project's components
 //   activeSprintId(boardId)                       the board's active sprint id, or null
-//   status(key)                                   the name of the status the ticket is in
+//   status(key)                                   { name, initial } of the status the ticket
+//                                                 is in, `initial` for Jira's "new" category
 //   transitions(key)                              [{ id, to }] the transitions Jira offers from
 //                                                there, `to` the status each leads to
 //   transition(key, id)                           takes one of them
@@ -149,22 +150,25 @@ export function twgViaCli ({ exec = spawnTwg } = {}) {
       fail(`could not read the active sprint from twg's JSON:\n${out}`)
     },
     // `get --fields status` answers the status under the workitem itself, as summary is
-    // (`data[0].status.name`, read from twg 1.4.7).
+    // (`data[0].status`, with `statusCategory.key` "new" for a status not yet started, read from
+    // twg 1.4.7).
     status (key) {
       const out = must(['jira', 'workitem', 'get', key, ...JSON_OUT, '--fields', 'status'])
       const body = parseJson(out, 'twg jira workitem get')
       const item = Array.isArray(body.data) ? body.data[0] : body.data
-      const name = (item?.status ?? item?.fields?.status)?.name
-      if (typeof name !== 'string') fail(`could not read ${key}'s status from twg's JSON:\n${out}`)
-      return name
+      const status = item?.status ?? item?.fields?.status
+      if (typeof status?.name !== 'string') fail(`could not read ${key}'s status from twg's JSON:\n${out}`)
+      return { name: status.name, initial: status.statusCategory?.key === 'new' }
     },
     // `transitions query` answers `data.transitions` as [{ id, name, toName }], `toName` the
-    // status a transition leads to (read from twg 1.4.7).
+    // status a transition leads to (read from twg 1.4.7). A transition's own name is not where
+    // it leads, so one without `toName` is not guessed at.
     transitions (key) {
       const out = must(['jira', 'workitem', 'transitions', 'query', '--id', key, ...JSON_OUT])
       const list = parseJson(out, 'twg jira workitem transitions query')?.data?.transitions
       if (!Array.isArray(list)) fail(`could not read ${key}'s transitions from twg's JSON:\n${out}`)
-      return list.map(t => ({ id: String(t.id), to: t.toName ?? t.to?.name ?? t.name }))
+      return list.map(t => typeof t.toName === 'string' ? { id: String(t.id), to: t.toName }
+        : fail(`could not read where transition ${t.id} (${t.name}) of ${key} leads, from twg's JSON:\n${out}`))
     },
     // By id, which twg takes as `--transition-id`; its answer is not read, since exiting 0 is
     // the move made.
@@ -182,6 +186,8 @@ export const FAKE_WORKFLOW = {
   'In Review': ['Done', 'In Progress'],
   Done: ['To Do'],
 }
+// The statuses the in-memory Jiras count as not started, Jira's "new" category.
+export const FAKE_INITIAL = ['To Do', 'Backlog']
 
 // Canned Jira for tests. `state` is mutated in place: { present, version, issues: { KEY: {
 // title, body, comments, assignee, parent, fields, status } }, fields: { project: { type: [{ id,
@@ -227,7 +233,8 @@ export function twgInMemory (state) {
     },
     status (key) {
       guard()
-      return issue(key).status ?? 'To Do'
+      const name = issue(key).status ?? 'To Do'
+      return { name, initial: FAKE_INITIAL.includes(name) }
     },
     transitions (key) {
       guard()
