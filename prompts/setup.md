@@ -53,6 +53,14 @@ For a Jira org, also ask how rig should reach Jira; it is the org's `via` in rig
   token only once each machine lists it in `rig.local.json`'s `jira.sites`.
 Never ask for a Linear key or a Jira token in chat: say where it goes and let the user put it
 there.
+For a Jira or Linear org, also ask whether rig should move its tickets (ADR 0007), and leave
+it unset unless the user wants it: with no map, rig only comments. If yes, ask for the org's own
+state names at each of rig's moments it wants, and write them as `transitions` in the org's
+tracker entry: `started` (a work binds the ticket), `prOpened` (the work's PR opens), `landed`
+(every PR merged at `rig close`). A value is one state, or a list for a workflow that needs hops:
+`"transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }`.
+Leave `landed` out where the tracker's own automation already moves a ticket on merge. `rig doctor`
+then shows the map under the org's tracker line.
 
 **D. Identity** — every path. The commit email for org repos, per machine. A personal org
 keeps the global default.

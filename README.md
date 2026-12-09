@@ -159,7 +159,7 @@ Everything from here down is detail. Nothing above needs it.
   GitHub-only setups need neither.
 - A Linear personal API key, only for an org whose tickets live in Linear: `LINEAR_API_KEY` in the environment, or `"linear": { "keyFile": "<path>" }` in `rig.local.json`, naming a dotenv file with a `LINEAR_API_KEY=` line. rig talks to Linear's GraphQL API itself, so nothing is installed for it.
 
-No need to verify them by hand: `rig doctor` checks all of these once rig is installed. It says each org's tracker, what rig can do there and whether its tool or key is here, one line each (`acme: tracker Jira PROJ via twg, can: fetch, create, comment`, then `✓ acme: twg 1.3.3`, or the fix). Windows is the first-class platform; Linux and macOS run the same code and the same tests.
+No need to verify them by hand: `rig doctor` checks all of these once rig is installed. It says each org's tracker, what rig can do there and whether its tool or key is here, one line each (`acme: tracker Jira PROJ via twg, can: fetch, create, comment, transition`, then `✓ acme: twg 1.3.3`, or the fix, and `acme: transitions started -> In Progress, landed -> Done` where the org maps them). Windows is the first-class platform; Linux and macOS run the same code and the same tests.
 
 ### Install, in full
 
@@ -212,6 +212,14 @@ rig init --tracker your-org=github:your-org/planning     # or your-org=jira:PROJ
 ```
 
 A ticket is told in the tracker its org keeps, never the one its key looks like: `ABC-123` is a Jira key and a Linear key alike. A key whose prefix an org claims (a Jira `project`, a Linear `team`) goes to that org's tracker; any other `ABC-123` key goes to the one kind of tracker the work's orgs keep; an `owner/repo#7` key is always GitHub's. An org whose tracker is `none` has its tickets passed over at `rig close` in one line, and nothing is sent.
+
+rig comments on a ticket and leaves its state alone, unless the org asks it to move tickets. A Jira or Linear org opts in with `transitions` in its `rig.json` tracker entry, mapping rig's moments to its own state names: `started` when `rig new` binds a ticket, `prOpened` when `rig pr` opens a pull request, `landed` when `rig close` finds every PR merged (not an abandoned close, nor one forced past an unmerged PR). A value is a state, or a list of states walked in order where the workflow has no direct step:
+
+```json
+"transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }
+```
+
+rig finds each step by the state's name among those the tracker offers, stores no ids, and says what moved (`moved PROJ-1: To Do -> In Progress`). A ticket another open work carries is not moved, a move that fails is a warning and the command goes on, and `--dry-run` lists the moves it would make. Leave `landed` out where the tracker's own automation closes tickets on merge. See [ADR 0007](docs/adr/0007-opt-in-ticket-transitions.md).
 
 ### Joining a team
 

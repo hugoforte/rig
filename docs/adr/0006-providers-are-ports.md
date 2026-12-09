@@ -7,6 +7,10 @@ Accepted, 2026-12-09. Amends ADR 0001's "Not configurable" paragraph: the Jira c
 be able to choose the Jira adapter in a later stage. Follows the architecture review in
 [docs/architecture/review.md](../architecture/review.md), suggestions 1 and 3.
 
+Amended 2026-12-09 by [ADR 0007](0007-opt-in-ticket-transitions.md): `can.transition` is true for
+Jira and Linear, and their providers implement `transition(key, path, route)`. "`transition` is
+false for every tracker today" below describes the port before that ADR.
+
 ## Context
 
 rig talks to three trackers: GitHub Issues, Jira through `twg` (ADR 0001), and Linear through its

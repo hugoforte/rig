@@ -64,6 +64,10 @@ _Avoid_: plugin, integration, driver
 How rig reaches an org's tracker, named by `via` in `rig.json`: `twg` or `rest` for Jira, the default when `via` is absent being the first the provider lists. The provider picks its adapter by it.
 _Avoid_: backend, transport, client
 
+**Transition**:
+A move of a ticket to another state in its tracker's workflow. rig makes one only where the org maps one of rig's moments (`started`, `prOpened`, `landed`) to its own state names in `tracker.<org>.transitions` (ADR 0007); otherwise it comments and leaves the state alone.
+_Avoid_: status change, workflow step
+
 **Declined ticket**:
 The recorded decision that a work in a tracked org deliberately has no ticket. Distinct from a work whose tickets are merely absent.
 _Avoid_: ticketless, none

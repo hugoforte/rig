@@ -72,8 +72,17 @@ No ticket wanted at all? `rig new <id> --title "..." --no-ticket` records the de
 `Tickets: none (declined)`, not a silent empty list. On `rig close`, every ticket gets a
 comment with the PR links; GitHub tickets also close when every PR is merged, unless another
 open work in the data root still carries the ticket (see "Closing"): it closes when a work that
-lands is the last open one carrying it. Jira and Linear
-tickets never auto-transition: that stays with you (`docs/adr/0001-jira-via-twg.md`).
+lands is the last open one carrying it. Jira and Linear tickets move only where the org opts in
+(`docs/adr/0007-opt-in-ticket-transitions.md`): `tracker.<org>.transitions` in rig.json maps
+rig's moments to the org's own states, each a state name or a path of them for a workflow that
+needs hops, as in `{ "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }`.
+`started` moves the ticket when `rig new` binds it (`--key` or `--ticket`), `prOpened` when `rig pr`
+opens the work's PR, and `landed` when `rig close` finds every PR merged (not an abandon, not a
+close forced past an unmerged PR). rig finds each transition by the state's name among those the
+tracker offers, says what moved (`moved PROJ-1: To Do -> In Progress`), never moves a ticket another
+open work carries, and warns rather than stops when a move fails. `rig close --dry-run` and
+`rig new --ticket --dry-run` list the moves. With no map, moving the ticket stays with you; never
+add a map to rig.json on your own, since it writes into a shared tracker: propose it to the user.
 
 **The org's tracker says where a ticket is told, never the key's shape.** `rig.json` gives each
 org a tracker: `github` (`repo`), `jira` (`project`, reached through `twg`, or through Jira
@@ -800,6 +809,11 @@ The body is assembled from what the record already holds: the title, the tickets
 the stack. Nothing in it is retyped, which is the point — the deploy-order table stops being
 hand-maintained the moment something renders it.
 
+**A run that opens a PR moves the work's tickets where the org maps `prOpened`** (ADR 0007), and
+prints `moved PROJ-1: In Progress -> In Review`. `rig pr --refresh` and a run whose PRs were all
+open already move nothing. A ticket another open work carries is not moved, and a move that fails
+is a warning: the PRs are open either way.
+
 **What it delivers, not how it was built.** The Direction is the design agreed at the gate,
 written for whoever builds it; by the time the PR opens it reads as instructions to the
 implementer, and on a repo that publishes PR descriptions as release notes, as rig does, that is
@@ -1027,6 +1041,14 @@ says which record. The ticket closes when a work that lands is the last open one
 carrier that ends without landing (abandoned, forced, or its ticket removed) closes nothing, so
 close the ticket by hand then. `rig pr` leaves the `Fixes` line out for such a ticket and names
 it on the `Tickets:` line instead, since GitHub would close it at the merge (decision 234).
+
+**A Jira or Linear ticket moves at the close only where its org maps `landed`** (ADR 0007). When
+every PR merged, `rig close` comments, then walks the ticket along the `landed` path and prints
+`moved PROJ-1: In Review -> Done`; the comment then leaves off its "move it yourself" line. An
+abandon, or a close forced past an unmerged PR, moves nothing. A ticket another open work carries
+is not moved (`not moving PROJ-1: work-b still carries it`), by the same rule as above. A move the
+tracker refuses is a warning naming where the ticket is and the states it could reach; the close
+carries on. `rig close --dry-run` lists `move PROJ-1 to Done` under the comment.
 
 **A close ends the conversation; it does not start another.** When the user asks to close a
 work, run `rig close`, report what it did, and stop. Offer no lesson review, outcome, user-docs
