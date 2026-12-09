@@ -43,16 +43,20 @@ The moments are rig's own:
 
 These are the work's own tickets' moments. A ticket only a stage carries is moved at `landed`
 alone, by the close's stage write-back, once its slice and the work have landed. A work that
-declined a ticket (`--no-ticket`) moves none, even where its id holds a key.
+declined a ticket (`--no-ticket`) moves none of its own, even where its id holds a key; a stage's
+ticket is the stage's, and still moves at `landed`.
 
 **Forward only.** The moments are ordered, `started` before `prOpened` before `landed`, and rig
 never moves a ticket back. A ticket in a state the path of the same or a later moment names, at
 or past the target, is left where it is with one line (`PROJ-1 is past In Progress (In Review),
 not moved`): a person or the tracker's automation took it there. So is a ticket in a state no
 path names, unless that state is a starting one (Jira's "new" category; Linear's triage, backlog
-or unstarted types), which walks the whole path. From a state on the path, each step is to the
-next named state, which the tracker must offer: rig never jumps past a state the org named. A
-path that names a state twice is a config problem, and so is a path that passes through the
+or unstarted types), which walks the whole path. In Jira, from a state on the path, each step is
+to the next named state, which the tracker must offer: rig never jumps past a state the org
+named. Each step after the first reads the status again, and a ticket someone moved meanwhile is
+left where it went. Linear has no transition graph, so rig sets the path's last state directly
+and a Linear ticket never enters the states before it: an org that relies on an intermediate
+state there maps it to a moment of its own. A path that names a state twice is a config problem, and so is a path that passes through the
 state a later moment ends in, since a ticket already there would be moved back.
 
 **The workflow stays the org's.** rig holds no workflow of its own. The org writes the state

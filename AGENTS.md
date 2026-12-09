@@ -79,10 +79,13 @@ needs hops, as in `{ "started": ["To Do", "In Progress"], "prOpened": "In Review
 `started` moves the ticket when `rig new` binds it (`--key` or `--ticket`) or `rig ticket <key>`
 binds it later to an open work, `prOpened` when `rig pr` opens the work's PR, and `landed` when `rig close` finds
 every PR merged (not an abandon, not a close forced past an unmerged PR). A work recorded with
-`--no-ticket` moves nothing, even when its id holds a key. rig moves forward only: a ticket
-someone already took further (In Review when `started` maps In Progress) is left there, with
-`PROJ-1 is past In Progress (In Review), not moved`. It takes each step by the next state's name
-among those the tracker offers, never skipping a state the map names, says what moved
+`--no-ticket` moves none of its own tickets, even when its id holds a key; a ticket
+`rig stage <branch> --key` gives one of its stages still moves at `landed`, once that stage and
+the work have landed. rig moves forward only: a ticket someone already took further (In Review
+when `started` maps In Progress) is left there, with `PROJ-1 is past In Progress (In Review), not
+moved`. In Jira it takes each step by the next state's name among those the tracker offers,
+never skipping a state the map names; Linear has no transition graph, so rig sets the path's last
+state directly and the states before it are never entered. It says what moved
 (`moved PROJ-1: To Do -> In Progress`), never moves a ticket another open work carries, and warns
 rather than stops when a move fails. `rig close --dry-run` and `rig new --ticket --dry-run` list the
 moves. A map with a problem never blocks a ticket: doctor warns with it and the move is skipped.
