@@ -547,18 +547,28 @@ function jiraCredentialsOfRun () {
     { home: env().USERPROFILE || env().HOME || os.homedir(), dir: path.dirname(localFile) })
   return jiraCredentials({ env: env(), keyFile, readFile: f => fs.readFileSync(f, 'utf8') })
 }
+// The hosts outside Atlassian Cloud this machine trusts with its Jira token: the machine half's
+// `jira.sites`, never rig.json, which anyone who can push the data root may change.
+function jiraSitesOfRun () {
+  const { localFile } = registry(toolRoot(), env())
+  const sites = readMachine({ localFile })?.jira?.sites
+  return Array.isArray(sites) ? sites : []
+}
 // A factory by site, each site's adapter made once.
 function jiraRestViaNode ({ exec }) {
   const request = requestViaNode(exec)
-  const sites = new Map()
+  const made = new Map()
   return site => {
-    if (!sites.has(site)) sites.set(site, jiraViaRest({ request, site, credentials: jiraCredentialsOfRun }))
-    return sites.get(site)
+    if (!made.has(site)) made.set(site, jiraViaRest({ request, site, credentials: jiraCredentialsOfRun, sites: jiraSitesOfRun }))
+    return made.get(site)
   }
 }
 function jiraRestFake (state) {
-  const adapter = jiraRestInMemory(state)
-  return () => adapter
+  const made = new Map()
+  return site => {
+    if (!made.has(site)) made.set(site, jiraRestInMemory(state, { site, sites: jiraSitesOfRun }))
+    return made.get(site)
+  }
 }
 
 // Runs a tracker call the caller can carry on without, and answers why it failed, or

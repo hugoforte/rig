@@ -49,6 +49,8 @@ For a Jira org, also ask how rig should reach Jira; it is the org's `via` in rig
   `site` in rig.json) and, on each machine, an Atlassian account email and API token (made at
   id.atlassian.com): `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or a dotenv file
   holding both that `rig.local.json`'s `jira.keyFile` names. `--tracker org=jira+rest:KEY@site`.
+  A site outside Atlassian Cloud (not `<name>.atlassian.net` or `<name>.jira.com`) gets the
+  token only once each machine lists it in `rig.local.json`'s `jira.sites`.
 Never ask for a Linear key or a Jira token in chat: say where it goes and let the user put it
 there.
 

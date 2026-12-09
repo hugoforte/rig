@@ -192,6 +192,22 @@ test('jiraCredentials: the environment wins, the key file fills what it lacks, a
   assert.throws(() => jiraCredentials({ env: {}, keyFile: '/a/.secrets.env', readFile: missing }), /jira\.keyFile names \/a\/\.secrets\.env, which does not exist/)
 })
 
+test('jiraViaRest: a site that is not Atlassian Cloud gets no credentials, unless this machine lists it in jira.sites', () => {
+  for (const site of ['evil.example', 'acme.atlassian.net.evil.example', '169.254.169.254', 'acme.xn--atlassan-9za.net', 'atlassian.net', 'acme.atlassian.network']) {
+    const jira = jiraViaRest({ request: () => assert.fail(`no request to ${site}`), site, credentials: () => assert.fail('no credentials read'), sites: () => [] })
+    assert.equal(jira.siteProblem(), `Jira site "${site}" is not an Atlassian Cloud site (<name>.atlassian.net or <name>.jira.com), so rig will not send this machine's Jira token there: if it is your Jira, list "${site}" in jira.sites in rig.local.json`)
+    assert.throws(() => jira.getIssue('PROJ-1'), e => e instanceof JiraError && e.message === jira.siteProblem(), site)
+  }
+  for (const site of ['acme.atlassian.net', 'ACME.Atlassian.net', 'acme-eu.jira.com']) {
+    assert.equal(jiraViaRest({ request: () => ({}), site, credentials: creds }).siteProblem(), null, site)
+  }
+  const seen = []
+  const custom = jiraViaRest({ request: req => { seen.push(req.url); return { status: 200, text: '{"fields":{"summary":"s"}}' } }, site: 'jira.example.com', credentials: creds, sites: () => ['Jira.Example.com'] })
+  assert.equal(custom.siteProblem(), null)
+  assert.equal(custom.getIssue('PROJ-1').title, 's')
+  assert.equal(seen[0], 'https://jira.example.com/rest/api/3/issue/PROJ-1?fields=summary,description')
+})
+
 test('isJiraSite: a host name, without a scheme or a path', () => {
   assert.equal(isJiraSite('acme.atlassian.net'), true)
   for (const bad of ['https://acme.atlassian.net', 'acme.atlassian.net/jira', 'acme', '', undefined, 'a b.net']) assert.equal(isJiraSite(bad), false, String(bad))

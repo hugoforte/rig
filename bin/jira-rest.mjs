@@ -13,7 +13,9 @@
 // not yet been checked against a live site (DESIGN.md decision 241).
 //
 // The interface (bin/jira.mjs's, bar `version()`):
-//   placed()                                     are an email and a token placed? asks Jira
+//   siteProblem()                                why this machine will not send its token to the
+//                                                site, or null; every call below refuses with it
+//   placed()                                   are an email and a token placed? asks Jira
 //                                                nothing; throws JiraError only for a key file
 //                                                named and unreadable
 //   getIssue(key)                                { title, body }
@@ -34,6 +36,20 @@ const firstLine = s => (s || '').trim().split('\n')[0]
 
 // A site as rig.json names it: a host name, no scheme and no path.
 export const isJiraSite = s => typeof s === 'string' && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(s)
+
+// An Atlassian Cloud site: one name under atlassian.net or jira.com, which Atlassian holds.
+const isAtlassianSite = s => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.(atlassian\.net|jira\.com)$/i.test(s)
+
+// Why this machine will not send its token to `site`, or null. The site is in rig.json, which
+// anyone who can push the data root may change, while the token is each machine's: so a site
+// outside Atlassian Cloud gets the token only when the machine half lists it (`jira.sites` in
+// rig.local.json), never because rig.json says so.
+export function siteProblem (site, sites = []) {
+  const listed = (Array.isArray(sites) ? sites : []).some(s => String(s).toLowerCase() === String(site).toLowerCase())
+  if (isAtlassianSite(site) || listed) return null
+  return `Jira site "${site}" is not an Atlassian Cloud site (<name>.atlassian.net or <name>.jira.com), so rig will not send this machine's Jira token there: ` +
+    `if it is your Jira, list "${site}" in jira.sites in rig.local.json`
+}
 
 const NO_CREDENTIALS = 'no Jira API token: set JIRA_EMAIL and JIRA_API_TOKEN, or name a dotenv file holding both in rig.local.json\'s jira.keyFile'
 
@@ -79,11 +95,15 @@ function systemValue (id, value) {
 }
 
 // `request` makes one request (bin/http.mjs's `requestViaNode`); `credentials` is asked at each
-// call, so a run that never speaks to Jira never reads them.
-export function jiraViaRest ({ request, site, credentials }) {
+// call, so a run that never speaks to Jira never reads them. `sites` answers the machine half's
+// `jira.sites`, the hosts outside Atlassian Cloud this machine trusts with its token.
+export function jiraViaRest ({ request, site, credentials, sites = () => [] }) {
+  const untrusted = () => siteProblem(site, sites())
   // `onLost` is said instead of the failure when the request may have taken effect without rig
   // hearing so: a transport failure, or a server error after the request was sent.
   const call = (method, path, body, { onLost } = {}) => {
+    const distrust = untrusted()
+    if (distrust) fail(distrust)
     const creds = credentials()
     if (!creds) fail(NO_CREDENTIALS)
     const scrub = s => String(s).split(creds.token).join('<the API token>')
@@ -118,6 +138,7 @@ export function jiraViaRest ({ request, site, credentials }) {
   }
 
   return {
+    siteProblem: untrusted,
     placed: () => !!credentials(),
     getIssue (key) {
       const issue = get(`/rest/api/3/issue/${enc(key)}?fields=summary,description`)
@@ -165,13 +186,22 @@ export function jiraViaRest ({ request, site, credentials }) {
   }
 }
 
-// Canned Jira reached over REST, for tests: the in-memory Jira bin/jira.mjs keeps, with
+// Canned Jira reached over REST at `site`, for tests: the in-memory Jira bin/jira.mjs keeps, with
 // `placed()` for the credentials (`state.credentials === false` is none) instead of twg's
-// version. One store serves every site.
-export function jiraRestInMemory (state) {
+// version, and the real adapter's refusal of a site this machine does not trust. One store
+// serves every site; each call is logged in `state.calls` as `<site> <call> [<key>]`, so a test
+// sees which site a ticket was reached at.
+export function jiraRestInMemory (state, { site = 'acme.atlassian.net', sites = () => [] } = {}) {
   const placed = () => state.credentials !== false
-  const guard = fn => (...args) => (placed() ? fn(...args) : fail(`${NO_CREDENTIALS} (in-memory Jira REST)`))
+  const untrusted = () => siteProblem(site, sites())
+  const guard = (name, fn) => (...args) => {
+    const distrust = untrusted()
+    if (distrust) fail(distrust)
+    if (!placed()) fail(`${NO_CREDENTIALS} (in-memory Jira REST)`)
+    ;(state.calls ??= []).push([site, name, ...(typeof args[0] === 'string' ? [args[0]] : [])].join(' '))
+    return fn(...args)
+  }
   const jira = { ...twgInMemory(state) }
   delete jira.version
-  return { placed, ...Object.fromEntries(Object.entries(jira).map(([k, fn]) => [k, guard(fn)])) }
+  return { siteProblem: untrusted, placed, ...Object.fromEntries(Object.entries(jira).map(([k, fn]) => [k, guard(k, fn)])) }
 }

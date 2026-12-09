@@ -204,6 +204,9 @@ export function make ({ adapter = {} } = {}) {
       if (via.length) return via
       if (!create) return config.project ? [] : [`tracker for ${org} is Jira but has no "project" in rig.json`]
       if (!config.project || !config.type) return [`tracker for ${org} is Jira but is missing "project" or "type" in rig.json`]
+      // A site this machine will not send its token to is known without asking Jira.
+      const distrust = viaOf(config) === 'rest' && adapterFor(config).siteProblem()
+      if (distrust) return [distrust]
       const malformed = overrides.find(o => o.indexOf('=') < 1)
       if (malformed !== undefined) return [`--field wants name=value, got "${malformed}"`]
       const { sprint } = mergeFieldOverrides(config.fields, overrides)
@@ -247,8 +250,11 @@ export function make ({ adapter = {} } = {}) {
     const [problem] = viaProblems(config, org)
     if (problem) return { ok: false, tool: `Jira config for ${org}`, line: problem, fix: `set it in rig.json (\`rig prompt setup\`)` }
     if (via === 'twg') return checkTwg(version())
+    const rest = adapter.rest(config.site)
+    const distrust = rest.siteProblem()
+    if (distrust) return { ok: false, tool: `Jira site for ${org}`, line: distrust, fix: 'fix site in rig.json, or list it in jira.sites in rig.local.json if it is your Jira' }
     try {
-      return adapter.rest(config.site).placed()
+      return rest.placed()
         ? { ok: true, tool: 'Jira API token', line: `Jira API token placed, for ${config.site}` }
         : { ok: false, tool: 'Jira API token', line: 'no Jira API token', fix: `${PLACE_TOKEN}: Jira ticket creation, fetch and write-back over the REST API need them` }
     } catch (e) {

@@ -20,7 +20,7 @@ rig is a zero-dependency Node CLI. One file, `bin/rig.mjs`, holds the dispatcher
 | Data root | `rig.json` (orgs, tracker per org, format stamp), `catalog/<org>/<repo>.md`, `orgs/<org>.md`, `work/<id>/` (`work.json`, `context.md`, `notes.tsv`, `struggles.tsv`, `handoff.md`, `qa.md`, rollout plan) | yes, private |
 | Work root | `<id>/` with one worktree per repo, a generated `AGENTS.md`, `.rig/id`; `.mirrors/<org>/<repo>.git`; `.rig/` caches | no, rebuildable |
 
-`bin/roots.mjs` owns both config files. `load()` merges the machine half (`rig.local.json`: paths, identities, secrets sources, `linear.keyFile`, `jira.keyFile`, session sources, the data root registry) with the org half (`rig.json`: `orgs`, `tracker`, `freshness`, `personal`, `writtenBy`). Keys are split by `MACHINE_KEYS`, `ORG_KEYS` and `MACHINE_ONLY`, so a secret source never lands in a committed file.
+`bin/roots.mjs` owns both config files. `load()` merges the machine half (`rig.local.json`: paths, identities, secrets sources, `linear.keyFile`, `jira.keyFile` and `jira.sites`, session sources, the data root registry) with the org half (`rig.json`: `orgs`, `tracker`, `freshness`, `personal`, `writtenBy`). Keys are split by `MACHINE_KEYS`, `ORG_KEYS` and `MACHINE_ONLY`, so a secret source never lands in a committed file.
 
 A machine can know several data roots (`dataRoots` in `rig.local.json`). `chooseRoot()` picks one per command, first hit wins: `--data`, `RIG_DATA_ROOT`, the work in hand (`--work` or the folder's `.rig/id`), the repos named with `--repos` (by catalogue), the folder being inside a data root, the repo at the folder, the current root, the only root. All roots share one work root, so a work id is unique across them.
 
@@ -72,7 +72,7 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 | GitHub (host) | `bin/github.mjs` | `gh` CLI, `gh api` GraphQL | `gh auth` | repo lookup and visibility, PRs, checks rollup, merge, stacks, labels, Pages, data repo create |
 | GitHub Issues (tracker) | `bin/providers/github.mjs` over `bin/github.mjs` | `gh` | `gh auth` | create, comment, close |
 | Jira through twg (`via: "twg"`, the default) | `bin/providers/jira.mjs` over `bin/jira.mjs` | `twg` CLI (ADR 0001) | twg's own config | fetch, create (with fields, parent, sprint, components), comment |
-| Jira through REST (`via: "rest"`) | `bin/providers/jira.mjs` over `bin/jira-rest.mjs` | Jira Cloud REST API v3 and Agile 1.0 at `tracker.<org>.site`, requested by a `node` child; bodies as ADF (`bin/markdown-adf.mjs`) | `JIRA_EMAIL` and `JIRA_API_TOKEN`, or `jira.keyFile` | the same as through twg |
+| Jira through REST (`via: "rest"`) | `bin/providers/jira.mjs` over `bin/jira-rest.mjs` | Jira Cloud REST API v3 and Agile 1.0 at `tracker.<org>.site`, requested by a `node` child; bodies as ADF (`bin/markdown-adf.mjs`) | `JIRA_EMAIL` and `JIRA_API_TOKEN`, or `jira.keyFile`; sent only to an Atlassian Cloud site or one `jira.sites` lists | the same as through twg |
 | Linear | `bin/providers/linear.mjs` over `bin/linear.mjs` | GraphQL, posted by a `node` child | `LINEAR_API_KEY` or `linear.keyFile` | fetch, create, comment |
 | CI | `bin/github.mjs`, `bin/deploys.mjs` | GitHub's check rollup; `.github/workflows` files | as GitHub | read PR checks; name push-triggered deploys |
 | Agent hosts | `bin/sessions.mjs`, `readers/*.mjs` | local session files | none | read transcripts for retro, struggles, chats |

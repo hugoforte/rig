@@ -485,6 +485,57 @@ test('doctor says where the Jira API token goes when none is placed, and an unkn
   assert.ok(!fs.existsSync(path.join(install.dataRoot, 'work', 'soapy')), 'refused before the record')
 })
 
+test('two orgs at two Jira sites: each ticket is fetched and commented at its own org\'s site', () => {
+  const file = path.join(install.dataRoot, 'rig.json')
+  const was = fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), orgs: ['acme', 'beta'], tracker: {
+    acme: { kind: 'jira', project: 'ABC', via: 'rest', site: 'acme.atlassian.net' },
+    beta: { kind: 'jira', project: 'XYZ', via: 'rest', site: 'example.atlassian.net' },
+  } }, null, 2))
+  fs.writeFileSync(jiraRestState, JSON.stringify({ issues: {
+    'ABC-1': { title: 'At acme', body: '', comments: [] },
+    'XYZ-1': { title: 'At beta', body: '', comments: [] },
+  } }))
+  try {
+    let r = install.rig(['new', 'twosites', '--key', 'ABC-1'], withRestFake())
+    assert.equal(r.code, 0, r.out)
+    r = install.rig(['ticket', 'XYZ-1', '--work', 'twosites'], withRestFake())
+    assert.equal(r.code, 0, r.out)
+    r = install.rig(['close', '--work', 'twosites'], withRestFake())
+    assert.equal(r.code, 0, r.out)
+    const calls = readJson(jiraRestState).calls
+    assert.ok(calls.includes('acme.atlassian.net commentIssue ABC-1'), calls.join('\n'))
+    assert.ok(calls.includes('example.atlassian.net commentIssue XYZ-1'), calls.join('\n'))
+    assert.deepEqual(calls.filter(c => /ABC-1/.test(c) && !c.startsWith('acme.')), [])
+    assert.deepEqual(calls.filter(c => /XYZ-1/.test(c) && !c.startsWith('beta.')), [])
+  } finally {
+    fs.writeFileSync(file, was)
+  }
+})
+
+test('a Jira site that is not Atlassian Cloud is refused by doctor and by create, unless rig.local.json lists it in jira.sites', () => {
+  setTracker({ kind: 'jira', project: 'ABC', type: 'Story', via: 'rest', site: 'jira.example.com' })
+  fs.writeFileSync(jiraRestState, JSON.stringify({ issues: {} }))
+  const said = /Jira site "jira\.example\.com" is not an Atlassian Cloud site \(<name>\.atlassian\.net or <name>\.jira\.com\), so rig will not send this machine's Jira token there: if it is your Jira, list "jira\.example\.com" in jira\.sites in rig\.local\.json/
+  let r = install.rig(['doctor'], withRestFake())
+  assert.match(r.out, new RegExp(`! acme: ${said.source}`))
+  r = install.rig(['new', 'untrusted', '--title', 'Untrusted', '--ticket'], { input: 'brief', ...withRestFake() })
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, said)
+  assert.deepEqual(readJson(jiraRestState).calls ?? [], [], 'nothing reached the site')
+  assert.ok(!fs.existsSync(path.join(install.dataRoot, 'work', 'untrusted')), 'refused before the record')
+  const machineFile = path.join(install.install, 'rig.local.json')
+  const local = readJson(machineFile)
+  fs.writeFileSync(machineFile, JSON.stringify({ ...local, jira: { sites: ['jira.example.com'] } }, null, 2))
+  try {
+    r = install.rig(['new', 'trusted', '--title', 'Trusted', '--ticket'], { input: 'brief', ...withRestFake() })
+    assert.equal(r.code, 0, r.out)
+    assert.ok(readJson(jiraRestState).calls.includes('jira.example.com createIssue'))
+  } finally {
+    fs.writeFileSync(machineFile, JSON.stringify(local, null, 2))
+  }
+})
+
 test('doctor with a GitHub tracker and gh logged out says gh once, as the host, and counts it once', () => {
   setTracker({ kind: 'github', repo: 'acme/tracker' })
   const r = withState(install.githubStateFile, { auth: 'unauthenticated' }, () => install.rig(['doctor']))

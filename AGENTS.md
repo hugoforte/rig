@@ -87,6 +87,8 @@ GitHub's. A ticket whose orgs track in `none` is passed over in one line, and no
 `rig.local.json`'s `linear.keyFile` names; never ask for one in chat, and never print it. A Jira
 org reached over REST takes `JIRA_EMAIL` and `JIRA_API_TOKEN` the same way, from the environment
 or the dotenv file `jira.keyFile` names (DESIGN.md decision 241); the same rules hold for the token.
+Never add a site to `jira.sites` in `rig.local.json` for the user: listing a host outside
+Atlassian Cloud there is the machine owner's call, since it lets that host receive the token.
 
 A key the record holds can turn out wrong: an issue transferred to another repo, or deleted and
 opened again, has a new number. Correct it in the record rather than by hand:

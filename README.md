@@ -154,7 +154,7 @@ Everything from here down is detail. Nothing above needs it.
 - `gh`, logged in (`gh auth login`). rig uses it to find repos, read PR state and open issues.
 - For an org whose tickets live in Jira, one of two ways in, chosen per org as `via` in `rig.json`:
   - `twg` 1.3 or newer on PATH (the default, `"via": "twg"` or no `via`), which keeps the site and login itself;
-  - or Jira Cloud's REST API (`"via": "rest"`, with `"site": "acme.atlassian.net"`), nothing installed: an Atlassian account email and API token, as `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or `"jira": { "keyFile": "<path>" }` in `rig.local.json` naming a dotenv file with both lines. The token stays on the machine and is never printed.
+  - or Jira Cloud's REST API (`"via": "rest"`, with `"site": "acme.atlassian.net"`), nothing installed: an Atlassian account email and API token, as `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or `"jira": { "keyFile": "<path>" }` in `rig.local.json` naming a dotenv file with both lines. The token stays on the machine and is never printed. rig sends it only to an Atlassian Cloud site (`<name>.atlassian.net` or `<name>.jira.com`), or to a host this machine lists in `"jira": { "sites": ["jira.example.com"] }` in `rig.local.json`, since anyone who can push the data root can change `site` in `rig.json`.
 
   GitHub-only setups need neither.
 - A Linear personal API key, only for an org whose tickets live in Linear: `LINEAR_API_KEY` in the environment, or `"linear": { "keyFile": "<path>" }` in `rig.local.json`, naming a dotenv file with a `LINEAR_API_KEY=` line. rig talks to Linear's GraphQL API itself, so nothing is installed for it.

@@ -312,6 +312,7 @@ const bothWays = ({ placed = true } = {}) => {
   const asked = []
   const fake = way => ({
     version: () => ({ text: '1.3.3', parts: [1, 3, 3] }),
+    siteProblem: () => null,
     placed: () => placed,
     getIssue: key => { asked.push(way); return { title: key, body: way } },
     commentIssue: () => asked.push(way),
@@ -359,6 +360,15 @@ test('the REST check says whether the email and token are placed, never what the
   const placed = real.check(config, 'acme')
   assert.equal(placed.ok, true)
   assert.ok(!JSON.stringify(placed).includes('ATATT_secret_value'))
+})
+
+test('the REST check fails a site this machine does not trust, before it looks for a token', () => {
+  const jira = makeJira({ adapter: { rest: site => jiraViaRest({ request: () => assert.fail('no request'), site, credentials: () => assert.fail('no credentials read'), sites: () => [] }) } })
+  const check = jira.check({ kind: 'jira', project: 'PROJ', via: 'rest', site: 'evil.example' }, 'acme')
+  assert.equal(check.ok, false)
+  assert.equal(check.tool, 'Jira site for acme')
+  assert.match(check.line, /^Jira site "evil\.example" is not an Atlassian Cloud site/)
+  assert.match(check.fix, /fix site in rig\.json, or list it in jira\.sites in rig\.local\.json if it is your Jira/)
 })
 
 test('--tracker reads jira+rest and jira+twg, writing via, and plain jira leaves it out', () => {
