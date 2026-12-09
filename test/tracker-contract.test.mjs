@@ -13,9 +13,13 @@ import { twgViaCli, twgInMemory } from '../bin/jira.mjs'
 import { linearViaApi, linearInMemory } from '../bin/linear.mjs'
 import { make as makeGithub } from '../bin/providers/github.mjs'
 import { make as makeJira } from '../bin/providers/jira.mjs'
+import { jiraViaRest, jiraRestInMemory } from '../bin/jira-rest.mjs'
+import { markdownToAdf } from '../bin/markdown-adf.mjs'
+import { cannedJiraSite } from './jira-site.mjs'
 import { make as makeLinear } from '../bin/providers/linear.mjs'
 import { make as makeNone } from '../bin/providers/none.mjs'
-import { trackerProviders } from '../bin/providers/index.mjs'
+import { trackerProviders, parseTrackerFlag } from '../bin/providers/index.mjs'
+import { TrackerError } from '../bin/errors.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -85,7 +89,7 @@ trackerContract('jira over twgInMemory', () => {
   const state = { present: true, issues: {}, fields: {}, components: {}, boards: {} }
   const adapter = twgInMemory(state)
   return {
-    provider: makeJira({ adapter: () => adapter }),
+    provider: makeJira({ adapter: { twg: () => adapter } }),
     config: jiraConfig,
     flagArg: 'PROJ',
     seed ({ title, body }) {
@@ -127,12 +131,51 @@ trackerContract('jira over twgViaCli with canned twg answers', () => {
   }
   const adapter = twgViaCli({ exec })
   return {
-    provider: makeJira({ adapter: () => adapter }),
+    provider: makeJira({ adapter: { twg: () => adapter } }),
     config: jiraConfig,
     flagArg: 'PROJ',
     seed ({ title, body }) {
       const key = `PROJ-${Object.keys(issues).length + 1}`
       issues[key] = { title, body, comments: [] }
+      return key
+    },
+    read: key => ({ ...issues[key], closed: false }),
+  }
+})
+
+const jiraRestConfig = { kind: 'jira', org: 'acme', project: 'PROJ', type: 'Story', via: 'rest', site: 'acme.atlassian.net' }
+
+trackerContract('jira over jiraRestInMemory', () => {
+  const state = { issues: {}, fields: {}, components: {}, boards: {} }
+  const adapter = jiraRestInMemory(state)
+  return {
+    provider: makeJira({ adapter: { rest: () => adapter } }),
+    config: jiraRestConfig,
+    flagArg: 'PROJ@acme.atlassian.net',
+    flagVia: 'rest',
+    seed ({ title, body }) {
+      const key = `PROJ-${Object.keys(state.issues).length + 1}`
+      state.issues[key] = { title, body, comments: [] }
+      return key
+    },
+    read: key => ({ ...state.issues[key], closed: false }),
+  }
+})
+
+// A Jira Cloud site that keeps issues, answering in the shapes Atlassian documents for REST API
+// v3 (issue get, create and comment); documented shapes, not answers captured from a live site.
+// It holds what it was sent, ADF included, so the contract sees the ADF a description became.
+trackerContract('jira over jiraViaRest with a canned Jira Cloud site', () => {
+  const { request, issues } = cannedJiraSite()
+  const adapter = jiraViaRest({ request, site: 'acme.atlassian.net', credentials: () => ({ email: 'dev@acme.example', token: 'tok_not_real' }) })
+  return {
+    provider: makeJira({ adapter: { rest: () => adapter } }),
+    config: jiraRestConfig,
+    flagArg: 'PROJ@acme.atlassian.net',
+    flagVia: 'rest',
+    seed ({ title, body }) {
+      const key = `PROJ-${Object.keys(issues).length + 1}`
+      issues[key] = { title, body: markdownToAdf(body), comments: [] }
       return key
     },
     read: key => ({ ...issues[key], closed: false }),
@@ -212,19 +255,19 @@ trackerContract('none', () => ({
 // ------------------------------------------------------------ the checks
 
 test('the Jira check finds twg missing, and says to install it', () => {
-  const check = makeJira({ adapter: () => twgViaCli({ exec: () => ({ error: new Error('spawnSync twg ENOENT') }) }) }).check()
+  const check = makeJira({ adapter: { twg: () => twgViaCli({ exec: () => ({ error: new Error('spawnSync twg ENOENT') }) }) } }).check()
   assert.deepEqual(check, { ok: false, tool: 'twg', line: 'twg not found on PATH', fix: 'install twg: Jira ticket creation, fetch and write-back need it' })
 })
 
 test('the Jira check finds a twg older than 1.3, and says to update it', () => {
-  const check = makeJira({ adapter: () => twgViaCli({ exec: () => answer('twg version 1.2.9\n') }) }).check()
+  const check = makeJira({ adapter: { twg: () => twgViaCli({ exec: () => answer('twg version 1.2.9\n') }) } }).check()
   assert.equal(check.ok, false)
   assert.equal(check.line, 'twg 1.2.9 is older than 1.3')
   assert.match(check.fix, /^update twg to 1\.3 or later/)
 })
 
 test('the Jira check fails a twg whose --version exits non-zero, saying its first stderr line', () => {
-  const check = makeJira({ adapter: () => twgViaCli({ exec: () => answer({ code: 1, err: 'twg: config file is corrupt\n' }) }) }).check()
+  const check = makeJira({ adapter: { twg: () => twgViaCli({ exec: () => answer({ code: 1, err: 'twg: config file is corrupt\n' }) }) } }).check()
   assert.equal(check.ok, false)
   assert.equal(check.line, 'twg --version failed: twg: config file is corrupt')
   assert.match(check.fix, /\S/)
@@ -232,7 +275,7 @@ test('the Jira check fails a twg whose --version exits non-zero, saying its firs
 
 test('the Jira check passes twg 1.3 and later, and asks twg once however often it is asked', () => {
   let spawns = 0
-  const jira = makeJira({ adapter: () => twgViaCli({ exec: () => { spawns++; return answer('2.0.1') } }) })
+  const jira = makeJira({ adapter: { twg: () => twgViaCli({ exec: () => { spawns++; return answer('2.0.1') } }) } })
   assert.deepEqual(jira.check(), { ok: true, tool: 'twg', line: 'twg 2.0.1' })
   jira.check()
   assert.equal(spawns, 1)
@@ -260,6 +303,73 @@ test('the GitHub check says gh missing and gh unauthenticated apart, each with i
   assert.equal(unauthenticated.line, 'gh is not authenticated')
   assert.match(unauthenticated.fix, /gh auth login/)
   assert.equal(makeGithub({ adapter: () => githubInMemory({}) }).check().ok, true)
+})
+
+// ------------------------------------------------------ Jira's ways in
+
+// A Jira provider over both ways in, each a fake that says which one was asked.
+const bothWays = ({ placed = true } = {}) => {
+  const asked = []
+  const fake = way => ({
+    version: () => ({ text: '1.3.3', parts: [1, 3, 3] }),
+    placed: () => placed,
+    getIssue: key => { asked.push(way); return { title: key, body: way } },
+    commentIssue: () => asked.push(way),
+  })
+  return { asked, jira: makeJira({ adapter: { twg: () => fake('twg'), rest: site => fake(`rest ${site}`) } }) }
+}
+
+test('the Jira provider reaches Jira the way the org config names, twg when it names none', () => {
+  const { asked, jira } = bothWays()
+  jira.fetch('PROJ-1', { org: 'acme', config: { kind: 'jira', project: 'PROJ' } })
+  jira.fetch('PROJ-1', { org: 'acme', config: { kind: 'jira', project: 'PROJ', via: 'twg' } })
+  jira.comment('PROJ-1', 'b', { org: 'acme', config: { kind: 'jira', project: 'PROJ', via: 'rest', site: 'acme.atlassian.net' } })
+  assert.deepEqual(asked, ['twg', 'twg', 'rest acme.atlassian.net'])
+  assert.equal(jira.via({ kind: 'jira' }), 'twg')
+  assert.equal(jira.via({ kind: 'jira', via: 'rest', site: 'acme.atlassian.net' }), 'the Jira REST API')
+})
+
+test('an unknown via is a config problem, a failing check and a tracker failure, naming the ways in', () => {
+  const { jira } = bothWays()
+  const config = { kind: 'jira', project: 'PROJ', type: 'Story', via: 'soap' }
+  const said = 'tracker for acme names via "soap", which is not a way rig reaches Jira: twg or rest'
+  assert.deepEqual(jira.configProblems(config, 'acme'), [said])
+  assert.deepEqual(jira.configProblems(config, 'acme', { create: true }), [said])
+  const check = jira.check(config, 'acme')
+  assert.equal(check.ok, false)
+  assert.equal(check.line, said)
+  assert.throws(() => jira.fetch('PROJ-1', { org: 'acme', config }), e => e instanceof TrackerError && e.message === said)
+})
+
+test('a REST config with no site, or a site that is not a host name, is a config problem', () => {
+  const { jira } = bothWays()
+  assert.deepEqual(jira.configProblems({ kind: 'jira', project: 'PROJ', via: 'rest' }, 'acme'),
+    ['tracker for acme reaches Jira through its REST API but has no "site" in rig.json (such as acme.atlassian.net)'])
+  assert.deepEqual(jira.configProblems({ kind: 'jira', project: 'PROJ', via: 'rest', site: 'https://acme.atlassian.net' }, 'acme'),
+    ['tracker for acme has site "https://acme.atlassian.net" in rig.json, which is not a host name such as acme.atlassian.net'])
+})
+
+test('the REST check says whether the email and token are placed, never what they are', () => {
+  const config = { kind: 'jira', project: 'PROJ', via: 'rest', site: 'acme.atlassian.net' }
+  assert.deepEqual(bothWays().jira.check(config, 'acme'), { ok: true, tool: 'Jira API token', line: 'Jira API token placed, for acme.atlassian.net' })
+  const missing = bothWays({ placed: false }).jira.check(config, 'acme')
+  assert.equal(missing.line, 'no Jira API token')
+  assert.match(missing.fix, /JIRA_EMAIL and JIRA_API_TOKEN.*jira\.keyFile.*secrets tool/)
+  const real = makeJira({ adapter: { rest: site => jiraViaRest({ request: () => assert.fail('no request'), site, credentials: () => ({ email: 'e@x', token: 'ATATT_secret_value' }) }) } })
+  const placed = real.check(config, 'acme')
+  assert.equal(placed.ok, true)
+  assert.ok(!JSON.stringify(placed).includes('ATATT_secret_value'))
+})
+
+test('--tracker reads jira+rest and jira+twg, writing via, and plain jira leaves it out', () => {
+  assert.deepEqual(parseTrackerFlag('a=jira+rest:PROJ@acme.atlassian.net,b=jira+twg:ABC,c=jira:XYZ'), {
+    a: { kind: 'jira', project: 'PROJ', via: 'rest', site: 'acme.atlassian.net' },
+    b: { kind: 'jira', project: 'ABC', via: 'twg' },
+    c: { kind: 'jira', project: 'XYZ' },
+  })
+  assert.throws(() => parseTrackerFlag('a=jira+soap:PROJ'), /--tracker: a=jira\+soap: Jira is reached through twg or rest/)
+  assert.throws(() => parseTrackerFlag('a=github+rest:acme/t'), /--tracker: a=github\+rest: GitHub has one way in, so it takes no \+/)
+  assert.throws(() => parseTrackerFlag('a=jira+rest:PROJ'), /--tracker: tracker for a reaches Jira through its REST API but has no "site" \(such as acme\.atlassian\.net\) \(a=jira\+rest:PROJ@acme\.atlassian\.net\)/)
 })
 
 test('none reaches no tool, so it has no check', () => {

@@ -9,7 +9,7 @@
 //   can                  { fetch, create, comment, close, transition, fields, parent }
 //   footer               optional: where it comments and does not close, the line a comment ends with
 //   sameKey(a, b)        optional: whether two keys it owns name one ticket, where that is not `===`
-//   flagUsage, parseFlag(org, arg)   its part of `rig init --tracker org=<kind>[:arg]`
+//   flagUsage, parseFlag(org, arg, via)   its part of `rig init --tracker org=<kind>[+via][:arg]`
 //   configProblems(config, org, { create })   what `tracker.<org>` lacks, as sentences
 //   claims(config)       the key prefix that org's config claims, or null
 //   owns(key)            whether a key has this tracker's shape
@@ -22,10 +22,13 @@
 //                        nothing written until `send()`
 //   create(input)        optional, where `can.create`: the new key
 //   fetch(key, route), comment(key, body, route), close(key)   optional, each where `can` says so
-//   via                  optional: the tool or API rig reaches it through, for doctor's line
-//   check()              optional, where it reaches a tool or key: { ok, tool, line, fix } as
-//                        data, `fix` set when not ok; asked once per provider, so once per run
-//                        however many orgs track in it
+//   vias                 optional: the ways in an org may choose with `tracker.<org>.via`, the
+//                        first the default; `--tracker org=<kind>+<via>:arg` picks one
+//   via(config)          optional: the tool or API an org's config reaches it through, for
+//                        doctor's line
+//   check(config, org)   optional, where it reaches a tool or key: { ok, tool, line, fix } as
+//                        data, `fix` set when not ok; asked once per way in (and per site), so
+//                        once per run however many orgs share it
 // Providers return data and throw TrackerError or RigError; printing is bin/rig.mjs's.
 import { RigError } from '../errors.mjs'
 import * as github from './github.mjs'
@@ -75,13 +78,17 @@ export const claimOf = config => providerOf(config.kind)?.claims(config) ?? null
 // shape. Each kind reads its own argument.
 export function parseTrackerFlag (spec) {
   const usage = STATIC.map(p => p.flagUsage)
-  const shape = new RegExp(`^([^=:]+)=(${STATIC.map(p => p.kind).join('|')})(?::(.+))?$`)
+  const shape = new RegExp(`^([^=:]+)=(${STATIC.map(p => p.kind).join('|')})(?:\\+([a-z]+))?(?::(.+))?$`)
   const out = {}
   for (const part of spec.split(',').map(s => s.trim()).filter(Boolean)) {
     const m = shape.exec(part)
     if (!m) throw new RigError(`--tracker: cannot read "${part}" (want ${usage.slice(0, -1).join(', ')}, or ${usage.at(-1)})`)
-    const [, org, kind, arg] = m
-    out[org] = providerOf(kind).parseFlag(org, arg)
+    const [, org, kind, via, arg] = m
+    const p = providerOf(kind)
+    if (via !== undefined && !p.vias?.includes(via)) {
+      throw new RigError(`--tracker: ${org}=${kind}+${via}: ${p.vias ? `${p.label} is reached through ${p.vias.join(' or ')}` : `${p.label} has one way in, so it takes no +`}`)
+    }
+    out[org] = p.parseFlag(org, arg, via)
   }
   return out
 }

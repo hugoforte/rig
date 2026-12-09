@@ -399,7 +399,7 @@ test('an org tracking in Jira, with twg missing, says plainly that twg is what i
   assert.equal(r.code, 0, r.out)
   r = install.rig(['close', '--work', 'jw'])
   assert.equal(r.code, 0, r.out)
-  assert.match(r.out, /ABC-8: could not comment \(Jira is reached through twg, and twg is not on PATH: install it, or set acme's tracker in rig\.json to the one that holds ABC-8\)/)
+  assert.match(r.out, /ABC-8: could not comment \(Jira is reached through twg, and twg is not on PATH: install it, set acme's tracker to reach Jira through its REST API \("via": "rest"\), or set it to the one that holds ABC-8\)/)
 })
 
 // `rig init` again, as a machine is set up, with one tracker for acme.
@@ -425,6 +425,64 @@ test('rig init with a GitHub tracker and gh logged out says gh once', () => {
   const r = withState(install.githubStateFile, { auth: 'unauthenticated' }, () => initWith('github:acme/tracker'))
   assert.equal(r.code, 0, r.out)
   assert.equal(r.out.split('\n').filter(l => /gh is not authenticated/.test(l)).length, 1, r.out)
+})
+
+// ------------------------------------------------- Jira through its REST API
+
+const REST_TOKEN = 'ATATT_placed_not_a_real_token'
+const jiraRestState = path.join(install.tmp, 'jira-rest.json')
+const withRestFake = (extra = {}) => ({ env: { ...install.env, RIG_FAKE_JIRA_REST: jiraRestState, ...extra } })
+
+test('rig init --tracker org=jira+rest writes via and site into rig.json', () => {
+  const r = initWith('jira+rest:ABC@acme.atlassian.net')
+  assert.equal(r.code, 0, r.out)
+  assert.deepEqual(readJson(path.join(install.dataRoot, 'rig.json')).tracker.acme, { kind: 'jira', project: 'ABC', via: 'rest', site: 'acme.atlassian.net' })
+  assert.doesNotMatch(r.out, /twg/, 'a REST org needs no twg')
+})
+
+test('an org reaching Jira through its REST API opens and comments through it, never twg', () => {
+  setTracker({ kind: 'jira', project: 'ABC', type: 'Story', via: 'rest', site: 'acme.atlassian.net' })
+  fs.writeFileSync(jiraRestState, JSON.stringify({ issues: {} }))
+  let r = install.rig(['new', 'rested', '--title', 'Made over REST', '--ticket'], { input: 'The brief.', ...withRestFake() })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /ticket ABC-1/)
+  assert.equal(readJson(jiraRestState).issues['ABC-1'].title, 'Made over REST')
+  r = install.rig(['close', '--work', 'rested'], withRestFake())
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /twg/)
+  assert.match(readJson(jiraRestState).issues['ABC-1'].comments[0], /`rig close` ran\./)
+})
+
+test('doctor finds the Jira API token placed through jira.keyFile, and never prints it', () => {
+  setTracker({ kind: 'jira', project: 'ABC', via: 'rest', site: 'acme.atlassian.net' })
+  const keyFile = path.join(install.tmp, 'jira-placed', '.secrets.env')
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true })
+  fs.writeFileSync(keyFile, `JIRA_EMAIL=dev@acme.example\nJIRA_API_TOKEN=${REST_TOKEN}\n`)
+  const machineFile = path.join(install.install, 'rig.local.json')
+  const local = readJson(machineFile)
+  fs.writeFileSync(machineFile, JSON.stringify({ ...local, jira: { keyFile } }, null, 2))
+  try {
+    const r = install.rig(['doctor'], { env: { ...install.env, JIRA_EMAIL: '', JIRA_API_TOKEN: '' } })
+    assert.match(r.out, /· acme: tracker Jira ABC via the Jira REST API, can: fetch, create, comment, fields, parent\n/)
+    assert.match(r.out, /✓ acme: Jira API token placed, for acme\.atlassian\.net/)
+    assert.doesNotMatch(r.out + (r.err || ''), new RegExp(REST_TOKEN))
+    assert.doesNotMatch(r.out, /twg/)
+  } finally {
+    fs.writeFileSync(machineFile, JSON.stringify(local, null, 2))
+  }
+})
+
+test('doctor says where the Jira API token goes when none is placed, and an unknown via', () => {
+  setTracker({ kind: 'jira', project: 'ABC', via: 'rest', site: 'acme.atlassian.net' })
+  let r = install.rig(['doctor'], { env: { ...install.env, JIRA_EMAIL: '', JIRA_API_TOKEN: '' } })
+  assert.match(r.out, /! acme: no Jira API token: set JIRA_EMAIL and JIRA_API_TOKEN, or name a dotenv file holding both in rig\.local\.json's jira\.keyFile/)
+  setTracker({ kind: 'jira', project: 'ABC', via: 'soap' })
+  r = install.rig(['doctor'])
+  assert.match(r.out, /! acme: tracker for acme names via "soap", which is not a way rig reaches Jira: twg or rest/)
+  r = install.rig(['new', 'soapy', '--title', 'Soap', '--ticket'], { input: 'brief' })
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /names via "soap", which is not a way rig reaches Jira: twg or rest/)
+  assert.ok(!fs.existsSync(path.join(install.dataRoot, 'work', 'soapy')), 'refused before the record')
 })
 
 test('doctor with a GitHub tracker and gh logged out says gh once, as the host, and counts it once', () => {

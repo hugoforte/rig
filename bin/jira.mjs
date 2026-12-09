@@ -1,6 +1,7 @@
-// Jira, behind one interface, the way bin/github.mjs is GitHub's. `twg` is the Jira
-// client (docs/adr/0001-jira-via-twg.md supersedes DESIGN.md decisions 29 and 33): its
-// site and auth come from twg's own config, and rig calls nothing else.
+// Jira through `twg`, one of the two ways rig reaches Jira (docs/adr/0001-jira-via-twg.md);
+// the other is Jira's REST API (bin/jira-rest.mjs), with the same interface, and each org picks
+// with `tracker.<org>.via` in rig.json, twg when it names none. Through twg, the site and auth
+// come from twg's own config.
 //
 // Every parser here has been checked against a real twg 1.3.3 answer (apiVersion v2), and
 // each has a test of that shape (hugoforte/rig#260). One answer is inferred rather than
@@ -26,6 +27,7 @@
 import { spawnSync } from 'node:child_process'
 import { TrackerError } from './errors.mjs'
 import { jsonCliHelpers, cliRunner } from './cli.mjs'
+import { adfToText, tidyText } from './markdown-adf.mjs'
 
 export class JiraError extends TrackerError {}
 const { fail, parseJson } = jsonCliHelpers(JiraError)
@@ -64,37 +66,8 @@ function workitemFields (body) {
   return null
 }
 
-// Block nodes that end a line of prose. Everything else either carries text, carries a URL
-// (the card nodes), or is a container to recurse through (`doc`, `bulletList`, `table`).
-const ADF_BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'blockquote', 'rule', 'panel'])
-
-// Atlassian Document Format flattened to plain text. A Jira description arrives as a node
-// tree, not the string this module first assumed, and rig only ever shows it as prose — so
-// flatten it rather than model it. A plain string passes through unchanged, which is what a
-// summary is and what a site serving wiki-markup descriptions would give.
-function adfToText (node) {
-  if (node == null) return ''
-  if (typeof node === 'string') return node
-  if (Array.isArray(node)) return node.map(adfToText).join('')
-  switch (node.type) {
-    case 'text': {
-      const href = node.marks?.find(m => m.type === 'link')?.attrs?.href
-      return href && href !== node.text ? `${node.text} (${href})` : (node.text || '')
-    }
-    case 'hardBreak': return '\n'
-    case 'emoji': return node.attrs?.shortName || node.attrs?.text || ''
-    case 'mention': return node.attrs?.text || ''
-    // A card is the whole of its node: the URL is the only text there is to keep, and a
-    // description that is nothing but one card is a real shape (KTLO-1455 was exactly that).
-    case 'inlineCard': case 'blockCard': case 'embedCard': return node.attrs?.url || ''
-  }
-  const inner = adfToText(node.content)
-  if (node.type === 'listItem') return `- ${inner.trim()}\n`
-  return ADF_BLOCKS.has(node.type) ? `${inner}\n\n` : inner
-}
-
-// Blocks each end in a blank line, so nesting them leaves runs of them behind.
-const tidy = text => text.replace(/\n{3,}/g, '\n\n').trim()
+// A description arrives as an ADF node tree; bin/markdown-adf.mjs flattens it.
+const tidy = tidyText
 
 export function twgViaCli ({ exec = spawnTwg } = {}) {
   const { must } = cliRunner('twg', exec, fail)

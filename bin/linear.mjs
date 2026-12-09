@@ -9,10 +9,10 @@
 // Every call but present() throws LinearError when there is no key or the call fails.
 //
 // rig is synchronous throughout, and `fetch` is not, so a request is posted by a node child
-// (`postViaNode`): the query goes down its stdin and the key in its environment, so neither
-// reaches a command line that a process list would show.
-import path from 'node:path'
+// (`postViaNode`, over bin/http.mjs): the query goes down its stdin and the key in its
+// environment, so neither reaches a command line that a process list would show.
 import { TrackerError } from './errors.mjs'
+import { keyFilePath, dotenvValue, requestViaNode } from './http.mjs'
 
 export class LinearError extends TrackerError {}
 const fail = msg => { throw new LinearError(msg) }
@@ -22,12 +22,8 @@ export const LINEAR_API = 'https://api.linear.app/graphql'
 
 const NO_KEY = 'no Linear API key: set LINEAR_API_KEY, or name a file holding it in rig.local.json\'s linear.keyFile'
 
-// The file `linear.keyFile` names, as a path: `~` is the home folder, and a relative path is
-// read against `dir`, the machine file's folder, as the machine file's other paths are.
-export function linearKeyFile (named, { home, dir }) {
-  if (typeof named !== 'string' || !named) return null
-  return path.resolve(dir, named.replace(/^~(?=$|[\\/])/, home))
-}
+// The file `linear.keyFile` names, as a path (bin/http.mjs's `keyFilePath`).
+export const linearKeyFile = keyFilePath
 
 // The key, from the run's environment or else the dotenv file the machine half names. A file
 // still holding a placeholder, or no LINEAR_API_KEY line, is no key; a file named that cannot be
@@ -41,44 +37,14 @@ export function linearApiKey ({ env = {}, keyFile, readFile } = {}) {
     if (e.code === 'ENOENT') fail(`rig.local.json's linear.keyFile names ${keyFile}, which does not exist`)
     fail(`could not read ${keyFile}, which linear.keyFile names (${e.code || e.message})`)
   }
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?LINEAR_API_KEY\s*=\s*(.*?)\s*$/.exec(line)
-    if (!m) continue
-    // A quoted value is what the quotes hold; a bare one ends at a ` #` comment, as dotenv reads it.
-    const quoted = /^(['"])(.*?)\1/.exec(m[1])
-    const value = (quoted ? quoted[2] : m[1].replace(/\s+#.*$/, '')).trim()
-    return value && value !== 'CHANGE_ME' ? value : null
-  }
-  return null
+  return dotenvValue(text, 'LINEAR_API_KEY')
 }
 
-// The child that posts one request to `url`: it reads the payload from stdin, the key from its
-// environment, and answers `{ status, text }` or `{ error }` as one line of JSON.
-const postScript = url => `
-const chunks = []
-for await (const c of process.stdin) chunks.push(c)
-let answer
-try {
-  const r = await fetch(${JSON.stringify(url)}, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: process.env.RIG_LINEAR_API_KEY },
-    body: Buffer.concat(chunks).toString('utf8'),
-    signal: AbortSignal.timeout(30000),
-  })
-  answer = { status: r.status, text: await r.text() }
-} catch (e) { answer = { error: String(e?.cause?.message || e?.message || e) } }
-process.stdout.write(JSON.stringify(answer))
-`
-
 // A `post(payload, key)` over `exec`, which is spawnSync-shaped and runs node. `url` is Linear's
-// endpoint; a test names a local server instead.
+// endpoint; a test names a local server instead. The key is the Authorization header as it is.
 export function postViaNode (exec, url = LINEAR_API) {
-  const script = postScript(url)
-  return (payload, key) => {
-    const r = exec(['--input-type=module', '-e', script], { input: JSON.stringify(payload), env: { RIG_LINEAR_API_KEY: key }, timeout: 45000 })
-    if (r.error) return { error: r.error.message }
-    try { return JSON.parse(r.stdout) } catch { return { error: firstLine(r.stderr) || `node exited ${r.status} with no answer` } }
-  }
+  const request = requestViaNode(exec)
+  return (payload, key) => request({ method: 'POST', url, body: payload }, { header: key })
 }
 
 const ISSUE = 'query Issue($id: String!) { issue(id: $id) { id identifier title description } }'

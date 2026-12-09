@@ -9,6 +9,8 @@ import { RigError, TrackerError } from './errors.mjs'
 import { githubViaGh, githubInMemory } from './github.mjs'
 import { twgViaCli, twgInMemory } from './jira.mjs'
 import { linearViaApi, linearInMemory, linearApiKey, linearKeyFile, postViaNode } from './linear.mjs'
+import { jiraViaRest, jiraRestInMemory, jiraCredentials } from './jira-rest.mjs'
+import { keyFilePath, requestViaNode } from './http.mjs'
 import { trackerOfKey, untrackedKeys, isProjectKey, isGithubKey } from './trackers.mjs'
 import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag } from './providers/index.mjs'
 import { worktrees, remotesOnGitHub, remotesInDirectory } from './worktrees.mjs'
@@ -504,18 +506,25 @@ function adapterResolver (envVar, viaCli, inMemory) {
 // The real CLI behind each adapter. Spawned here rather than inside the tracker module, so
 // the run's environment reaches `gh` and `twg` the way it reaches `git`. Linear has no CLI:
 // its requests are posted by a node child (bin/linear.mjs says why).
-const CLI_FOR = { RIG_FAKE_GITHUB: 'gh', RIG_FAKE_TWG: 'twg', RIG_FAKE_LINEAR: process.execPath }
+const CLI_FOR = { RIG_FAKE_GITHUB: 'gh', RIG_FAKE_TWG: 'twg', RIG_FAKE_JIRA_REST: process.execPath, RIG_FAKE_LINEAR: process.execPath }
 const github = () => current.github.get()
 const jira = () => current.jira.get()
+// Jira's REST API at one site: the resolver answers a factory by site.
+const jiraRest = site => current.jiraRest.get()(site)
 const linear = () => current.linear.get()
-const persistFakeTrackers = () => { current.github.persist(); current.jira.persist(); current.linear.persist() }
-// One provider per kind of tracker, by kind, over the adapters above (bin/providers/).
-const trackerProviders = () => (current.providers ??= providerRegistry({ github, jira, linear }))
-// The check of each tracker with a tool or key of its own (twg on PATH, a Linear key) among the
-// kinds `configs` name: one `{ ok, tool, line, fix }` per kind, for init to say before any call.
-function trackerChecks (configs) {
-  const kinds = new Set(configs.map(t => t?.kind))
-  return Object.values(trackerProviders()).filter(p => p.check && kinds.has(p.kind)).map(p => p.check())
+const persistFakeTrackers = () => { current.github.persist(); current.jira.persist(); current.jiraRest.persist(); current.linear.persist() }
+// One provider per kind of tracker, by kind, over the adapters above (bin/providers/). Jira's
+// provider takes both of its ways in and picks the one each org's config names.
+const trackerProviders = () => (current.providers ??= providerRegistry({ github, jira: { twg: jira, rest: jiraRest }, linear }))
+// The check of each tracker with a tool or key of its own (twg on PATH, an API key) for the orgs
+// `trackers` (rig.json's `tracker` map) name: one `{ ok, tool, line, fix }` per way in, for init
+// to say before any call.
+function trackerChecks (trackers) {
+  const providers = trackerProviders()
+  const results = Object.entries(trackers || {})
+    .filter(([, t]) => t?.kind && Object.hasOwn(providers, t.kind) && providers[t.kind].check)
+    .map(([org, t]) => providers[t.kind].check(t, org))
+  return [...new Set(results)]
 }
 
 // The Linear API key, read at the call that needs it: from LINEAR_API_KEY, else the dotenv file
@@ -529,6 +538,28 @@ function linearKeyOfRun () {
 }
 // A declaration, not a const: the first invocation is made before this line is reached.
 function linearViaNode ({ exec }) { return linearViaApi({ post: postViaNode(exec), apiKey: linearKeyOfRun }) }
+
+// The Jira REST API's email and token, read at the call that needs them, as the Linear key is:
+// from JIRA_EMAIL and JIRA_API_TOKEN, else the dotenv file the machine half's `jira.keyFile` names.
+function jiraCredentialsOfRun () {
+  const { localFile } = registry(toolRoot(), env())
+  const keyFile = keyFilePath(readMachine({ localFile })?.jira?.keyFile,
+    { home: env().USERPROFILE || env().HOME || os.homedir(), dir: path.dirname(localFile) })
+  return jiraCredentials({ env: env(), keyFile, readFile: f => fs.readFileSync(f, 'utf8') })
+}
+// A factory by site, each site's adapter made once.
+function jiraRestViaNode ({ exec }) {
+  const request = requestViaNode(exec)
+  const sites = new Map()
+  return site => {
+    if (!sites.has(site)) sites.set(site, jiraViaRest({ request, site, credentials: jiraCredentialsOfRun }))
+    return sites.get(site)
+  }
+}
+function jiraRestFake (state) {
+  const adapter = jiraRestInMemory(state)
+  return () => adapter
+}
 
 // Runs a tracker call the caller can carry on without, and answers why it failed, or
 // nothing when it didn't. Anything but a tracker failure is a bug and propagates.
@@ -2386,7 +2417,7 @@ cmds.init = ({ flags }) => {
   else if (auth === 'unauthenticated') warn('gh is not authenticated — org resolution and PR state need it (gh auth login)')
   // A tracker's own tool or key only matters to orgs tracked in it: twg is irrelevant to a
   // GitHub-only setup. gh, already said above as the host's, is not said twice.
-  for (const result of trackerChecks(Object.values(cfg.tracker || {}))) {
+  for (const result of trackerChecks(cfg.tracker)) {
     if (!result.ok && !(result.tool === 'gh' && auth !== 'ok')) warn(`${result.line}: ${result.fix}`)
   }
 
@@ -7243,7 +7274,7 @@ function doctorRoot (name, loc, hasGit) {
     },
     orgs: (cfg?.orgs ?? []).map(org => {
       const tracker = cfg.tracker?.[org] || null
-      const provider = doctorTracker(tracker)
+      const provider = doctorTracker(tracker, org)
       const unknownKind = holdsTickets(tracker) && !provider ? tracker.kind : null
       return { org, identity: effectiveIdentity(cfg, org), tracker, provider, untracked: null, unknownKind }
     }),
@@ -7255,12 +7286,12 @@ function doctorRoot (name, loc, hasGit) {
 }
 
 // An org's tracker as doctor says it: its provider's label, the tool it goes through, what rig
-// can do there (every `can` it declares true, in its order), and the provider's check, which
-// each provider answers once per run.
-function doctorTracker (tracker) {
+// can do there (every `can` it declares true, in its order), and the provider's check for the
+// org's way in, which each provider answers once per run.
+function doctorTracker (tracker, org) {
   const p = holdsTickets(tracker) && Object.hasOwn(trackerProviders(), tracker.kind) ? trackerProviders()[tracker.kind] : null
   if (!p) return null
-  return { label: p.label, via: p.via ?? null, can: Object.keys(p.can).filter(c => p.can[c]), check: p.check ? p.check() : null }
+  return { label: p.label, via: p.via ? p.via(tracker) : null, can: Object.keys(p.can).filter(c => p.can[c]), check: p.check ? p.check(tracker, org) : null }
 }
 
 
@@ -7495,6 +7526,7 @@ const USAGE = `  rig init                        one-time setup; "rig prompt set
        --name <name>               what to call this data root; it becomes the current one
        [--email x] [--work-root d] [--data-root d]            -> rig.local.json (this machine)
        [--orgs a,b] [--tracker a=github:owner/repo,b=jira:KEY,c=linear:TEAM,d=none] -> rig.json (the data root)
+                          (b=jira+rest:KEY@acme.atlassian.net reaches Jira through its REST API, not twg)
   rig new <id> --title "..."      create a work (reads a brief on stdin)
        --key K | --ticket [--org o] [--field k=v,...] [--parent KEY] [--dry-run] | --no-ticket
        one of the three is required whenever a tracker is configured (the ticket
@@ -7840,6 +7872,7 @@ function invocationOf ({
     machine,
     github: adapterResolver('RIG_FAKE_GITHUB', githubViaGh, githubInMemory),
     jira: adapterResolver('RIG_FAKE_TWG', twgViaCli, twgInMemory),
+    jiraRest: adapterResolver('RIG_FAKE_JIRA_REST', jiraRestViaNode, jiraRestFake),
     linear: adapterResolver('RIG_FAKE_LINEAR', linearViaNode, linearInMemory),
     providers: null,
     location: null,

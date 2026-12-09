@@ -6,11 +6,18 @@
 // `setup()` answers a fresh world each call:
 //   provider             the provider, made over the adapter under test
 //   config               a `tracker.<org>` entry it can create in, with `org` set
-//   flagArg              the argument `rig init --tracker org=<kind>:<arg>` would give it
+//   flagArg, flagVia     the argument and `+via` `rig init --tracker org=<kind>[+via]:<arg>`
+//                        would give it (`flagVia` optional)
 //   seed({ title, body })   puts a ticket in the tracker and answers its key
-//   read(key)            { title, body, comments, closed } of a ticket, as the tracker holds it
+//   read(key)            { title, body, comments, closed } of a ticket, as the tracker holds it:
+//                        markdown, or the ADF document a tracker that takes ADF was sent
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { markdownToAdf } from '../bin/markdown-adf.mjs'
+
+// `markdown` as a tracker holding `held` holds it: as it is, or as the ADF it was sent as.
+const asHeld = (held, markdown) => (typeof held === 'string' ? markdown : markdownToAdf(markdown))
+const asText = held => (typeof held === 'string' ? held : JSON.stringify(held))
 
 const CAN = ['fetch', 'create', 'comment', 'close', 'transition', 'fields', 'parent']
 
@@ -28,7 +35,7 @@ const createInput = config => ({
 // The body a preview shows: a verbatim, indented description where there is one, else the one
 // `body` line a short preview gives.
 function previewedBody (lines) {
-  const at = lines.findIndex(l => /\(markdown, as sent\):$/.test(l))
+  const at = lines.findIndex(l => /\(markdown, (as sent|sent as ADF)\):$/.test(l))
   if (at >= 0) return { whole: true, text: lines.slice(at + 1).map(l => l.replace(/^ {4}/, '')).join('\n') }
   const line = lines.find(l => /^\s+body\s/.test(l))
   return line ? { whole: false, text: line.replace(/^\s+body\s+/, '') } : null
@@ -45,7 +52,7 @@ export function trackerContract (name, setup) {
     for (const member of ['parseFlag', 'configProblems', 'claims', 'owns', 'placeOf', 'linkScope', 'ignoredOptions']) {
       assert.equal(typeof provider[member], 'function', member)
     }
-    for (const member of ['sameKey', 'check']) {
+    for (const member of ['sameKey', 'check', 'via']) {
       if (member in provider) assert.equal(typeof provider[member], 'function', `${member}, where present`)
     }
     assert.equal('check' in provider, 'via' in provider, 'a tracker reached through a tool says which, and checks it')
@@ -59,20 +66,21 @@ export function trackerContract (name, setup) {
   })
 
   test(`${name}: check answers data, the same answer each time it is asked`, t => {
-    const { provider } = setup()
+    const { provider, config } = setup()
     if (!provider.check) return t.skip('reaches no tool or key')
-    const result = provider.check()
+    const result = provider.check(config, config.org)
     assert.equal(typeof result.ok, 'boolean')
     assert.equal(typeof result.tool, 'string')
     assert.match(result.line, /\S/)
     if (result.ok) assert.equal(result.fix, undefined)
     else assert.match(result.fix, /\S/, 'a failing check says what to do')
-    assert.equal(provider.check(), result, 'asked once per provider')
+    assert.equal(provider.check(config, config.org), result, 'asked once per way in')
+    assert.match(provider.via(config), /\S/)
   })
 
   test(`${name}: a config read from --tracker has no problem for routing`, () => {
-    const { provider, flagArg } = setup()
-    const config = provider.parseFlag('acme', flagArg)
+    const { provider, flagArg, flagVia } = setup()
+    const config = provider.parseFlag('acme', flagArg, flagVia)
     assert.equal(config.kind, provider.kind)
     assert.deepEqual(provider.configProblems(config, 'acme'), [])
   })
@@ -84,10 +92,10 @@ export function trackerContract (name, setup) {
   })
 
   test(`${name}: fetch answers the title and body of a ticket`, t => {
-    const { provider, seed } = setup()
+    const { provider, config, seed } = setup()
     if (!provider.can.fetch) return t.skip('cannot fetch')
     const key = seed({ title: 'A bug', body: 'Steps to reproduce' })
-    assert.deepEqual(provider.fetch(key, {}), { title: 'A bug', body: 'Steps to reproduce' })
+    assert.deepEqual(provider.fetch(key, { org: config.org, config }), { title: 'A bug', body: 'Steps to reproduce' })
   })
 
   test(`${name}: create answers a key it owns, and the tracker holds the ticket it sent`, t => {
@@ -98,8 +106,8 @@ export function trackerContract (name, setup) {
     assert.ok(provider.owns(key), `${key} is ${provider.label}'s shape`)
     const made = read(key)
     assert.equal(made.title, input.summary)
-    assert.match(made.body, /The design lives in the work record/)
-    if (provider.can.fetch) assert.equal(provider.fetch(key, {}).title, input.summary)
+    assert.match(asText(made.body), /The design lives in the work record/)
+    if (provider.can.fetch) assert.equal(provider.fetch(key, { org: config.org, config }).title, input.summary)
   })
 
   test(`${name}: create sends what previewCreate shows, and prepareCreate writes nothing until sent`, t => {
@@ -115,16 +123,18 @@ export function trackerContract (name, setup) {
     const shown = previewedBody(lines)
     assert.ok(shown, 'the preview shows the body')
     const sent = read(key).body
-    if (shown.whole) assert.equal(sent, shown.text)
+    if (shown.whole) assert.deepEqual(sent, asHeld(sent, shown.text))
     else assert.ok(sent.startsWith(shown.text), `"${sent}" starts with what the preview showed`)
   })
 
   test(`${name}: a comment is recorded on the ticket`, t => {
-    const { provider, seed, read } = setup()
+    const { provider, config, seed, read } = setup()
     if (!provider.can.comment) return t.skip('cannot comment')
     const key = seed({ title: 'A bug', body: 'b' })
-    provider.comment(key, '`rig close` ran.\n\n- acme/app: https://example.invalid/pull/1', {})
-    assert.deepEqual(read(key).comments, ['`rig close` ran.\n\n- acme/app: https://example.invalid/pull/1'])
+    const body = '`rig close` ran.\n\n- acme/app: https://example.invalid/pull/1'
+    provider.comment(key, body, { org: config.org, config })
+    const comments = read(key).comments
+    assert.deepEqual(comments, [asHeld(comments[0], body)])
   })
 
   test(`${name}: close closes the ticket`, t => {

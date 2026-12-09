@@ -128,9 +128,9 @@ test('postViaNode: the key goes in the child\'s environment and the payload on i
   assert.deepEqual(answer, { status: 200, text: '{"data":{}}' })
   assert.equal(seen.length, 1)
   assert.ok(!seen[0].args.join(' ').includes(KEY), 'no key in the arguments')
-  assert.ok(seen[0].args.join(' ').includes(LINEAR_API), 'the child posts to Linear\'s GraphQL endpoint')
-  assert.equal(seen[0].opts.env.RIG_LINEAR_API_KEY, KEY)
-  assert.deepEqual(JSON.parse(seen[0].opts.input), { query: 'q', variables: { id: 'ABC-1' } })
+  assert.deepEqual(seen[0].opts.env, { RIG_HTTP_SCHEME: 'header', RIG_HTTP_AUTH: KEY })
+  assert.deepEqual(JSON.parse(seen[0].opts.input), { method: 'POST', url: LINEAR_API, body: { query: 'q', variables: { id: 'ABC-1' } } },
+    'the child posts to Linear\'s GraphQL endpoint')
 })
 
 test('postViaNode: a child that cannot start, or answers nothing readable, is a transport error', () => {

@@ -51,7 +51,7 @@ export function make ({ adapter } = {}) {
     create: input => prepareCreate(input).send(),
     fetch: key => adapter().getIssue(key),
     comment: (key, body) => adapter().commentIssue(key, body),
-    via: 'the Linear API',
+    via: () => 'the Linear API',
     check: () => (checked ??= checkKey(adapter)),
   }
 }

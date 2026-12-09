@@ -52,7 +52,7 @@ export function make ({ adapter } = {}) {
     create: input => prepareCreate(input).send(),
     comment (key, body) { const { repo, n } = repoOf(key); adapter().commentIssue(repo, n, body) },
     close (key) { const { repo, n } = repoOf(key); adapter().closeIssue(repo, n) },
-    via: 'gh',
+    via: () => 'gh',
     // The same `gh auth status` the host's own gh check asks, which the adapter answers once.
     check: () => (checked ??= checkGh(adapter().auth())),
   }
