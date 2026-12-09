@@ -98,14 +98,31 @@ test('jiraViaRest: a version or a priority is sent by name, even one made of dig
   assert.deepEqual([f.components, f.fixVersions, f.versions, f.priority], [[{ id: '10001' }], [{ name: '2025' }], [{ name: '2024' }], { name: '1' }])
 })
 
-test('jiraViaRest: a --field value reaches Jira as JSON when it reads as JSON, as twg reads it', () => {
+test('jiraViaRest: a --field value that opens a list, an object or a quoted string reaches Jira as that JSON, and any other is the string it is', () => {
   const { jira } = rest({
     issueTypes: [{ id: '10001', name: 'Story' }],
-    fields: { 10001: [{ fieldId: 'customfield_10020', name: 'Sprint' }, { fieldId: 'customfield_10016', name: 'Story Points' }, { fieldId: 'customfield_10040', name: 'Team' }] },
+    fields: { 10001: [{ fieldId: 'customfield_10020', name: 'Sprint' }, { fieldId: 'customfield_10040', name: 'Team' }, { fieldId: 'customfield_10050', name: 'Area' }, { fieldId: 'customfield_10060', name: 'Code' }] },
   })
   const t = { org: 'acme', project: 'PROJ', type: 'Story', fields: {} }
-  assert.deepEqual(resolveJiraFields(jira, t, ['sprint=42', 'story_points=3', 'Team=Core'], { systemFallback: false }).fields,
-    { customfield_10020: 42, customfield_10016: 3, customfield_10040: 'Core' })
+  assert.deepEqual(resolveJiraFields(jira, t, ['sprint=42', 'Team=["Core","Edge"]', 'Area={"value":"North"}', 'Code="007"'], { systemFallback: false, jsonValues: true }).fields,
+    { customfield_10020: '42', customfield_10040: ['Core', 'Edge'], customfield_10050: { value: 'North' }, customfield_10060: '007' })
+})
+
+test('a --field value stays the string it was typed as on both ways in, so fixVersions=1.10 is never 1.1', () => {
+  // twg: field metadata with no system fields, as twg's create-metadata answers.
+  const twgClient = { fieldMetadata: () => [] }
+  const t = { org: 'acme', project: 'PROJ', type: 'Story', fields: {} }
+  assert.deepEqual(resolveJiraFields(twgClient, t, ['fixVersions=1.10', 'labels=2025']).fields, { fixVersions: '1.10', labels: '2025' })
+  // REST: the create screen carries the system fields, and the body names the version 1.10.
+  const { jira, issues } = rest({
+    issueTypes: [{ id: '10001', name: 'Story' }],
+    fields: { 10001: [{ fieldId: 'fixVersions', key: 'fixVersions', name: 'Fix versions', allowedValues: [] }, { fieldId: 'labels', key: 'labels', name: 'Labels', allowedValues: [] }] },
+  })
+  const { fields } = resolveJiraFields(jira, t, ['fixVersions=1.10', 'labels=2025'], { systemFallback: false, jsonValues: true })
+  assert.deepEqual(fields, { fixVersions: '1.10', labels: '2025' })
+  jira.createIssue({ project: 'PROJ', type: 'Story', summary: 'S', description: 'D', fields })
+  const sent = Object.values(issues).at(-1).fields
+  assert.deepEqual([sent.fixVersions, sent.labels], [[{ name: '1.10' }], ['2025']])
 })
 
 test('jiraViaRest: status and transitions are read, and a transition is posted by id', () => {

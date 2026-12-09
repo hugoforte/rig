@@ -38,19 +38,21 @@ const refuse = msg => { throw new RigError(msg) }
 // `field create-metadata`, never hardcoded; see docs/adr/0001-jira-via-twg.md for why no
 // site's ids may be pasted in here as a shortcut. System fields are the one thing rig knows
 // by heart (JIRA_SYSTEM_FIELDS): their ids are Jira's, not a site's.
-// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins. A value
-// that reads as JSON is that JSON (`sprint=42` is the number 42, `components=["A","B"]` a list),
-// as twg reads a `--field` value (DESIGN.md decision 147), so both ways in send Jira the same
-// thing; anything else is the string it is.
-function mergeFieldOverrides (configuredFields, overrides) {
+// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins. A value is
+// the string it was typed as, so `fixVersions=1.10` names version 1.10 and never the number 1.1;
+// twg reads it as it does any `--field` (DESIGN.md decision 147). `json` is for the REST API, which
+// has no such reading: there a value that opens a list, an object or a quoted string
+// (`components=["A","B"]`) is that JSON, and every other value, one that only looks like JSON (`[Core]`)
+// included, is still its string.
+const JSON_OPENERS = /^[[{"]/
+const jsonOr = raw => { try { return JSON.parse(raw) } catch { return raw } }
+function mergeFieldOverrides (configuredFields, overrides, { json = false } = {}) {
   const configured = { ...configuredFields }
   for (const o of overrides || []) {
     const eq = o.indexOf('=')
     if (eq < 1) refuse(`--field wants name=value, got "${o}"`)
     const raw = o.slice(eq + 1)
-    let value = raw
-    try { value = JSON.parse(raw) } catch {}
-    configured[o.slice(0, eq)] = value
+    configured[o.slice(0, eq)] = json && JSON_OPENERS.test(raw) ? jsonOr(raw) : raw
   }
   return configured
 }
@@ -127,8 +129,8 @@ function resolveJiraField (jiraClient, t, cache, key, value, systemFallback) {
 // reaches twg as a list (DESIGN.md decision 147). `systemFallback` is for an adapter whose field
 // metadata leaves system fields out (twg's); the REST API's carries them, so a name it lacks is
 // refused rather than guessed.
-export function resolveJiraFields (jiraClient, t, overrides, { systemFallback = true } = {}) {
-  const configured = mergeFieldOverrides(t.fields, overrides)
+export function resolveJiraFields (jiraClient, t, overrides, { systemFallback = true, jsonValues = false } = {}) {
+  const configured = mergeFieldOverrides(t.fields, overrides, { json: jsonValues })
   configured.sprint = resolveActiveSprint(jiraClient, t, configured.sprint)
 
   let assignee
@@ -174,7 +176,7 @@ export function make ({ adapter = {} } = {}) {
   // stand on its own (hugoforte/rig#54). No truncation: Jira's own description limit is 32,767
   // characters, which a piped brief does not reach, and twg's error surfaces loudly if one ever does.
   const draft = ({ config: t, summary, brief, fields: overrides = [], parent, ticketBody }) => {
-    const { assignee, fields } = resolveJiraFields(adapterFor(t), t, overrides, { systemFallback: viaOf(t) === 'twg' })
+    const { assignee, fields } = resolveJiraFields(adapterFor(t), t, overrides, { systemFallback: viaOf(t) === 'twg', jsonValues: viaOf(t) === 'rest' })
     const description = ticketBody(brief.trim() || summary, { link: true })
     return { project: t.project, type: t.type, summary, description, assignee, parent, fields }
   }
