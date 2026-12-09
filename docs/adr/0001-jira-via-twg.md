@@ -6,9 +6,10 @@ Accepted, 2026-09-16. Supersedes DESIGN.md decision log entries 29 ("Agent fetch
 `rig` shells to `gh`; no credentials in `rig`") and 33 (`rig new --ticket` opens GitHub
 issues via `gh`; Jira tickets stay with the agent").
 
-Amended 2026-12-09 by [ADR 0006](0006-providers-are-ports.md): the "Not configurable" paragraph
-below no longer holds. Jira is one provider behind the tracker port in `bin/providers/`, and an
-org will be able to choose its Jira adapter.
+Amended 2026-12-09 by [ADR 0006](0006-providers-are-ports.md): Jira is one provider behind the
+tracker port in `bin/providers/`. The "Not configurable" paragraph below still holds today, since
+twg is the only Jira adapter, and stops holding once ADR 0006's `via` key lands and an org can
+choose its Jira adapter.
 
 ## Context
 
