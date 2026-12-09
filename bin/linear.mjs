@@ -16,7 +16,7 @@
 // (`postViaNode`, over bin/http.mjs): the query goes down its stdin and the key in its
 // environment, so neither reaches a command line that a process list would show.
 import { TrackerError } from './errors.mjs'
-import { keyFilePath, dotenvValue, requestViaNode } from './http.mjs'
+import { keyFilePath, dotenvValue, placed, requestViaNode } from './http.mjs'
 
 export class LinearError extends TrackerError {}
 const fail = msg => { throw new LinearError(msg) }
@@ -29,11 +29,11 @@ const NO_KEY = 'no Linear API key: set LINEAR_API_KEY, or name a file holding it
 // The file `linear.keyFile` names, as a path (bin/http.mjs's `keyFilePath`).
 export const linearKeyFile = keyFilePath
 
-// The key, from the run's environment or else the dotenv file the machine half names. A file
-// still holding a placeholder, or no LINEAR_API_KEY line, is no key; a file named that cannot be
+// The key, from the run's environment or else the dotenv file the machine half names. A
+// placeholder, in either, or no LINEAR_API_KEY line, is no key; a file named that cannot be
 // read is a mistake in the machine file, and said as one.
 export function linearApiKey ({ env = {}, keyFile, readFile } = {}) {
-  const fromEnv = (env.LINEAR_API_KEY || '').trim()
+  const fromEnv = placed(env.LINEAR_API_KEY)
   if (fromEnv) return fromEnv
   if (!keyFile) return null
   let text

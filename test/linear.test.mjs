@@ -166,6 +166,8 @@ test('linearApiKey: an empty value with a comment after it is no key, not the co
 
 test('linearApiKey: no key anywhere, or a placeholder still in the file, is no key', () => {
   assert.equal(linearApiKey({ env: {} }), null)
+  assert.equal(linearApiKey({ env: { LINEAR_API_KEY: 'CHANGE_ME' } }), null)
+  assert.equal(linearApiKey({ env: { LINEAR_API_KEY: 'CHANGE_ME' }, keyFile: 'f', readFile: () => 'LINEAR_API_KEY=lin_file\n' }), 'lin_file')
   assert.equal(linearApiKey({ env: {}, keyFile: 'f', readFile: () => 'LINEAR_API_KEY=CHANGE_ME\n' }), null)
   assert.equal(linearApiKey({ env: {}, keyFile: 'f', readFile: () => 'OTHER=1\n' }), null)
 })

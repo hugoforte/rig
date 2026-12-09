@@ -32,7 +32,7 @@
 // (bin/markdown-adf.mjs). Every call but placed() throws JiraError when there are no credentials
 // or the call fails.
 import { JiraError, twgInMemory } from './jira.mjs'
-import { dotenvValue } from './http.mjs'
+import { dotenvValue, placed } from './http.mjs'
 import { markdownToAdf, adfToText, tidyText } from './markdown-adf.mjs'
 
 const fail = msg => { throw new JiraError(msg) }
@@ -62,8 +62,8 @@ const NO_CREDENTIALS = 'no Jira API token: set JIRA_EMAIL and JIRA_API_TOKEN, or
 // Null when either is missing or still the CHANGE_ME placeholder; a file named that cannot be
 // read is a mistake in the machine file, and said as one.
 export function jiraCredentials ({ env = {}, keyFile, readFile } = {}) {
-  let email = (env.JIRA_EMAIL || '').trim()
-  let token = (env.JIRA_API_TOKEN || '').trim()
+  let email = placed(env.JIRA_EMAIL)
+  let token = placed(env.JIRA_API_TOKEN)
   // Where the token came from, for a refusal to say where a new one goes.
   const from = token ? 'JIRA_API_TOKEN in the environment' : `${keyFile}, which jira.keyFile names`
   if ((!email || !token) && keyFile) {

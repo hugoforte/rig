@@ -14,6 +14,13 @@ export function keyFilePath (named, { home, dir }) {
   return path.resolve(dir, named.replace(/^~(?=$|[\\/])/, home))
 }
 
+// A credential as rig uses it: trimmed, and empty while it is still the CHANGE_ME placeholder a
+// secrets tool writes before the real value is placed, wherever it came from.
+export function placed (value) {
+  const v = String(value ?? '').trim()
+  return v === 'CHANGE_ME' ? '' : v
+}
+
 // The value of `name` in a dotenv file's text, or null when the file has no such line or still
 // holds the CHANGE_ME placeholder a secrets tool writes before the real value is placed.
 export function dotenvValue (text, name) {
@@ -25,7 +32,7 @@ export function dotenvValue (text, name) {
     // A quoted value is what the quotes hold; a bare one ends at a ` #` comment, as dotenv reads it.
     const quoted = /^\s*(['"])(.*?)\1/.exec(m[1])
     const value = (quoted ? quoted[2] : m[1].replace(/\s+#.*$/, '')).trim()
-    return value && value !== 'CHANGE_ME' ? value : null
+    return placed(value) || null
   }
   return null
 }

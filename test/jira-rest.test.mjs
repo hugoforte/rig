@@ -243,6 +243,8 @@ test('jiraCredentials: the environment wins, the key file fills what it lacks, a
   assert.deepEqual(jiraCredentials({ env: { JIRA_EMAIL: 'env@x' }, ...file('JIRA_API_TOKEN=t\n') }), { email: 'env@x', token: 't', from: fromFile })
   assert.equal(jiraCredentials({ env: {}, ...file('JIRA_EMAIL=e@x\nJIRA_API_TOKEN=CHANGE_ME\n') }), null)
   assert.equal(jiraCredentials({ env: {} }), null)
+  assert.deepEqual(jiraCredentials({ env: { JIRA_EMAIL: 'e@x', JIRA_API_TOKEN: 'CHANGE_ME' }, ...file('JIRA_API_TOKEN=t\n') }), { email: 'e@x', token: 't', from: fromFile })
+  assert.equal(jiraCredentials({ env: { JIRA_EMAIL: 'CHANGE_ME', JIRA_API_TOKEN: 't' } }), null)
   const missing = () => { throw Object.assign(new Error('nope'), { code: 'ENOENT' }) }
   assert.throws(() => jiraCredentials({ env: {}, keyFile: '/a/.secrets.env', readFile: missing }), /jira\.keyFile names \/a\/\.secrets\.env, which does not exist/)
 })
