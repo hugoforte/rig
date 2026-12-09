@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="720" viewBox="0 0 1000 720" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <title>rig component view</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="720" fill="#ffffff"/>
+  <text x="500" y="30" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">rig: component view</text>
+
+  <!-- callers -->
+  <rect x="300" y="50" width="180" height="46" rx="8" fill="#f2f2f2" stroke="#888"/>
+  <text x="390" y="70" text-anchor="middle" fill="#222" font-weight="bold">Agent</text>
+  <text x="390" y="87" text-anchor="middle" fill="#555" font-size="11">runs rig in a shell, reads prompts</text>
+  <rect x="520" y="50" width="180" height="46" rx="8" fill="#f2f2f2" stroke="#888"/>
+  <text x="610" y="70" text-anchor="middle" fill="#222" font-weight="bold">Human</text>
+  <text x="610" y="87" text-anchor="middle" fill="#555" font-size="11">same commands, decides at stops</text>
+  <line x1="390" y1="96" x2="460" y2="128" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="610" y1="96" x2="540" y2="128" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- CLI box -->
+  <rect x="40" y="130" width="920" height="330" rx="10" fill="#eef4fb" stroke="#3b6ea5" stroke-width="1.5"/>
+  <text x="60" y="152" fill="#1f4e7a" font-weight="bold" font-size="15">rig CLI (zero dependencies, Node)</text>
+
+  <rect x="60" y="165" width="880" height="62" rx="6" fill="#ffffff" stroke="#3b6ea5"/>
+  <text x="80" y="187" fill="#1f4e7a" font-weight="bold">bin/rig.mjs: dispatcher and 33 commands</text>
+  <text x="80" y="207" fill="#333" font-size="12">invoke() → parseArgs/flagsOf → prepareDataRoot (lock, fetch, fast-forward, write gate) → cmds[name] → commitDataRoot (lock, commit, push)</text>
+  <text x="80" y="221" fill="#555" font-size="11">new · attach · stage · attempt · pr · next · save · note · close · reopen · tidy · restore · status · list · plan · check · doctor · use · update · …</text>
+
+  <!-- pure modules -->
+  <rect x="60" y="240" width="420" height="205" rx="6" fill="#ffffff" stroke="#5a8f4e"/>
+  <text x="75" y="260" fill="#2f5e25" font-weight="bold">Pure modules: decide, never touch the world</text>
+  <g font-size="12" fill="#333">
+    <text x="75" y="284">phase.mjs: phase from gates and PR facts</text>
+    <text x="75" y="302">workstate.mjs: is it finished, can it close</text>
+    <text x="75" y="320">stages.mjs, attempts.mjs: stacks, attempt names</text>
+    <text x="75" y="338">next.mjs: what to offer next</text>
+    <text x="75" y="356">doctor.mjs, dash.mjs: findings, dashboard</text>
+    <text x="75" y="374">deploys.mjs: push-triggered workflows</text>
+    <text x="75" y="392">catalog-graph.mjs, contextdoc.mjs, prpage.mjs</text>
+    <text x="75" y="410">freshness.mjs, release.mjs, redact.mjs</text>
+    <text x="75" y="432" fill="#666" font-size="11">tested from object literals</text>
+  </g>
+
+  <!-- seam modules -->
+  <rect x="500" y="240" width="440" height="205" rx="6" fill="#ffffff" stroke="#b5651d"/>
+  <text x="515" y="260" fill="#8a4a12" font-weight="bold">Seam modules: touch files, git and services</text>
+  <g font-size="12" fill="#333">
+    <text x="515" y="284">roots.mjs: rig.local.json + rig.json, choose data root</text>
+    <text x="515" y="302">checkouts.mjs, gitfs.mjs: data root sync, lock, refs</text>
+    <text x="515" y="320">worktrees.mjs, remote-env.mjs: mirrors, worktrees</text>
+    <text x="515" y="338">trackers.mjs: route a key, one provider per kind</text>
+    <text x="515" y="356">github.mjs (gh) · jira.mjs (twg) · linear.mjs (GraphQL)</text>
+    <text x="515" y="374">sessions.mjs + readers/: agent transcripts</text>
+    <text x="515" y="392">version.mjs + migrations/: record format</text>
+    <text x="515" y="410">each external adapter has an in-memory twin</text>
+    <text x="515" y="432" fill="#666" font-size="11">selected by RIG_FAKE_* in tests</text>
+  </g>
+
+  <!-- roots -->
+  <text x="40" y="492" fill="#222" font-weight="bold" font-size="15">State: the three roots</text>
+  <rect x="40" y="505" width="290" height="120" rx="8" fill="#fbf7ee" stroke="#9a7b2f"/>
+  <text x="55" y="527" fill="#6b5318" font-weight="bold">Installation (public, committed)</text>
+  <g font-size="12" fill="#333">
+    <text x="55" y="549">bin/, readers/</text>
+    <text x="55" y="567">prompts/, templates/, skills/</text>
+    <text x="55" y="585">AGENTS.md, DESIGN.md, docs/adr/</text>
+    <text x="55" y="603">rig.local.json (gitignored, machine only)</text>
+  </g>
+  <rect x="355" y="505" width="290" height="120" rx="8" fill="#fbf7ee" stroke="#9a7b2f"/>
+  <text x="370" y="527" fill="#6b5318" font-weight="bold">Data root (private, committed)</text>
+  <g font-size="12" fill="#333">
+    <text x="370" y="549">rig.json: orgs, tracker per org, format</text>
+    <text x="370" y="567">catalog/&lt;org&gt;/&lt;repo&gt;.md</text>
+    <text x="370" y="585">orgs/&lt;org&gt;.md</text>
+    <text x="370" y="603">work/&lt;id&gt;/ work.json, context.md, …</text>
+  </g>
+  <rect x="670" y="505" width="290" height="120" rx="8" fill="#fbf7ee" stroke="#9a7b2f"/>
+  <text x="685" y="527" fill="#6b5318" font-weight="bold">Work root (disposable)</text>
+  <g font-size="12" fill="#333">
+    <text x="685" y="549">&lt;id&gt;/&lt;repo&gt;/ one worktree per repo</text>
+    <text x="685" y="567">&lt;id&gt;/AGENTS.md (generated)</text>
+    <text x="685" y="585">.mirrors/&lt;org&gt;/&lt;repo&gt;.git</text>
+    <text x="685" y="603">.rig/ caches</text>
+  </g>
+  <line x1="300" y1="445" x2="200" y2="503" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="640" y1="445" x2="520" y2="503" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="760" y1="445" x2="810" y2="503" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- external -->
+  <text x="40" y="660" fill="#222" font-weight="bold" font-size="15">Outside</text>
+  <g font-size="12">
+    <rect x="120" y="645" width="150" height="40" rx="6" fill="#f6eef6" stroke="#7a4f7a"/>
+    <text x="195" y="670" text-anchor="middle" fill="#333">git remotes (GitHub)</text>
+    <rect x="285" y="645" width="150" height="40" rx="6" fill="#f6eef6" stroke="#7a4f7a"/>
+    <text x="360" y="663" text-anchor="middle" fill="#333">GitHub API</text>
+    <text x="360" y="678" text-anchor="middle" fill="#666" font-size="11">via gh</text>
+    <rect x="450" y="645" width="150" height="40" rx="6" fill="#f6eef6" stroke="#7a4f7a"/>
+    <text x="525" y="663" text-anchor="middle" fill="#333">Jira</text>
+    <text x="525" y="678" text-anchor="middle" fill="#666" font-size="11">via twg</text>
+    <rect x="615" y="645" width="150" height="40" rx="6" fill="#f6eef6" stroke="#7a4f7a"/>
+    <text x="690" y="663" text-anchor="middle" fill="#333">Linear</text>
+    <text x="690" y="678" text-anchor="middle" fill="#666" font-size="11">GraphQL from a node child</text>
+    <rect x="780" y="645" width="180" height="40" rx="6" fill="#f6eef6" stroke="#7a4f7a"/>
+    <text x="870" y="663" text-anchor="middle" fill="#333">Agent session files</text>
+    <text x="870" y="678" text-anchor="middle" fill="#666" font-size="11">read only</text>
+  </g>
+  <text x="500" y="710" text-anchor="middle" fill="#666" font-size="11">Arrows show who reads and writes. Only seam modules reach the outside; rig.mjs calls them.</text>
+</svg>

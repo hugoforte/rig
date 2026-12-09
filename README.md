@@ -137,6 +137,7 @@ The work's prose lives in one place, `C:\rig-data\work\my-first-work\context.md`
 
 - [docs/philosophy.md](./docs/philosophy.md) — what the frictions behind that growth taught: the principles rig is built on, and how they grow.
 - [AGENTS.md](./AGENTS.md) — for agents driving rig: the commands, the rules and the gates, in the order an agent meets them.
+- [ARCHITECTURE.md](./ARCHITECTURE.md): how the code is laid out today, with diagrams of the components, the life of a work and the boundaries to trackers and hosts.
 - [DESIGN.md](./DESIGN.md) — why it is shaped this way, with the decision log and the post-mortem of the tool this one replaced.
 - [GLOSSARY.md](./GLOSSARY.md) — what the words mean: one definition each, with the synonyms it displaces.
 - [docs/adr/](./docs/adr/) — the decisions that were hard to reverse.

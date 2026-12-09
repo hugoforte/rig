@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
+  <title>rig: proposed provider ports</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="1100" height="620" fill="#ffffff"/>
+  <text x="550" y="28" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">Proposed: ports, a registry, and capabilities</text>
+  <text x="550" y="48" text-anchor="middle" fill="#555">A suggestion from docs/architecture/review.md, not built. Core asks a port; the registry answers with the org's provider.</text>
+
+  <!-- core -->
+  <rect x="30" y="75" width="300" height="300" rx="10" fill="#eef4fb" stroke="#3b6ea5" stroke-width="1.5"/>
+  <text x="45" y="99" fill="#1f4e7a" font-weight="bold" font-size="14">Core (commands, pure policy)</text>
+  <g fill="#333" font-size="11.5">
+    <text x="45" y="124">rig new, pr, stage, next, close, doctor</text>
+    <text x="45" y="146">asks: providerFor(org, 'tracker')</text>
+    <text x="45" y="164">      providerFor(org, 'host')</text>
+    <text x="45" y="186">checks capabilities, not kinds:</text>
+    <text x="45" y="204">  if (t.can.close) … else footer</text>
+    <text x="45" y="222">  if (t.can.transition) … (opt in)</text>
+    <text x="45" y="244">PR and check states arrive in rig's</text>
+    <text x="45" y="262">own words (open, merged, passing…)</text>
+    <text x="45" y="284">no kind === '…' outside providers/</text>
+    <text x="45" y="306">no direct github() calls</text>
+    <text x="45" y="340" fill="#666">pure modules unchanged</text>
+  </g>
+
+  <!-- registry -->
+  <rect x="380" y="75" width="250" height="150" rx="10" fill="#ffffff" stroke="#444" stroke-width="1.5"/>
+  <text x="395" y="99" font-weight="bold" fill="#222">Provider registry</text>
+  <g fill="#333" font-size="11.5">
+    <text x="395" y="121">built once per run</text>
+    <text x="395" y="139">reads rig.json tracker.&lt;org&gt;, host.&lt;org&gt;</text>
+    <text x="395" y="157">validates with each provider's schema</text>
+    <text x="395" y="175">fakes chosen here (RIG_FAKE_*)</text>
+    <text x="395" y="193">like READERS[host] for sessions</text>
+    <text x="395" y="211" fill="#666">in-tree modules only, no loading</text>
+  </g>
+  <line x1="330" y1="150" x2="378" y2="150" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- ports -->
+  <rect x="380" y="250" width="250" height="125" rx="10" fill="#fbf7ee" stroke="#9a7b2f"/>
+  <text x="395" y="272" font-weight="bold" fill="#6b5318">Ports</text>
+  <g fill="#333" font-size="11.5">
+    <text x="395" y="292">TrackerPort: parseKey, fetch, create</text>
+    <text x="395" y="308">  (preview), comment, close?, transition?</text>
+    <text x="395" y="326">HostPort: repo, visibility, cloneUrl, PRs,</text>
+    <text x="395" y="342">  checks, merge, stack?, pages?</text>
+    <text x="395" y="360">every port: check() for doctor, configSchema</text>
+  </g>
+  <line x1="505" y1="225" x2="505" y2="248" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- providers -->
+  <rect x="680" y="75" width="390" height="300" rx="10" fill="#f6eef6" stroke="#7a4f7a" stroke-width="1.5"/>
+  <text x="695" y="99" font-weight="bold" fill="#5a2f5a" font-size="14">bin/providers/</text>
+  <g font-size="11.5" fill="#333">
+    <rect x="695" y="112" width="175" height="78" rx="6" fill="#ffffff" stroke="#7a4f7a"/>
+    <text x="705" y="130" font-weight="bold">github-issues</text>
+    <text x="705" y="147">can: fetch create comment</text>
+    <text x="705" y="163">     close</text>
+    <text x="705" y="180" fill="#666">via gh</text>
+    <rect x="880" y="112" width="175" height="78" rx="6" fill="#ffffff" stroke="#7a4f7a"/>
+    <text x="890" y="130" font-weight="bold">jira</text>
+    <text x="890" y="147">can: fetch create comment fields</text>
+    <text x="890" y="163">     parent sprint transition*</text>
+    <text x="890" y="180" fill="#666">via twg</text>
+    <rect x="695" y="200" width="175" height="78" rx="6" fill="#ffffff" stroke="#7a4f7a"/>
+    <text x="705" y="218" font-weight="bold">linear</text>
+    <text x="705" y="235">can: fetch create comment</text>
+    <text x="705" y="251">     transition*</text>
+    <text x="705" y="268" fill="#666">GraphQL, key from keyFile</text>
+    <rect x="880" y="200" width="175" height="78" rx="6" fill="#ffffff" stroke="#7a4f7a"/>
+    <text x="890" y="218" font-weight="bold">none</text>
+    <text x="890" y="235">can: nothing</text>
+    <text x="890" y="251">one quiet line, as today</text>
+    <rect x="695" y="288" width="175" height="74" rx="6" fill="#ffffff" stroke="#3b6ea5"/>
+    <text x="705" y="306" font-weight="bold">github-host</text>
+    <text x="705" y="323">repo, PRs, checks, merge,</text>
+    <text x="705" y="339">stack, pages</text>
+    <text x="705" y="355" fill="#666">via gh</text>
+    <rect x="880" y="288" width="175" height="74" rx="6" fill="#ffffff" stroke="#3b6ea5" stroke-dasharray="5 3"/>
+    <text x="890" y="306" font-weight="bold" fill="#666">another host</text>
+    <text x="890" y="323" fill="#666">only when an org needs it</text>
+    <text x="890" y="339" fill="#666">(rule of three)</text>
+  </g>
+  <line x1="630" y1="312" x2="678" y2="312" stroke="#444" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="1055" y="388" text-anchor="end" fill="#666" font-size="11">* opt in per org, with a state map in rig.json</text>
+
+  <!-- contract tests -->
+  <rect x="30" y="410" width="500" height="120" rx="10" fill="#eef6ee" stroke="#5a8f4e"/>
+  <text x="45" y="433" font-weight="bold" fill="#2f5e25">Contract tests, one suite per port</text>
+  <g fill="#333" font-size="11.5">
+    <text x="45" y="455">the same cases run against the in-memory fake</text>
+    <text x="45" y="473">and against the real adapter over canned CLI answers</text>
+    <text x="45" y="491">a fake that drifts from its adapter fails the suite</text>
+    <text x="45" y="509">a new provider is done when the suite passes</text>
+  </g>
+
+  <!-- auth -->
+  <rect x="570" y="410" width="500" height="120" rx="10" fill="#f7f7f7" stroke="#999"/>
+  <text x="585" y="433" font-weight="bold" fill="#333">Auth stays outside rig</text>
+  <g fill="#333" font-size="11.5">
+    <text x="585" y="455">each provider declares where its credential comes from:</text>
+    <text x="585" y="473">  gh auth, twg config, a key file path in rig.local.json</text>
+    <text x="585" y="491">check() says what is missing and which skill or tool fixes it</text>
+    <text x="585" y="509">nothing secret in rig.json; nothing prompted</text>
+  </g>
+  <text x="550" y="565" text-anchor="middle" fill="#666" font-size="11">Docs and CI stay thin: docs remain the agent's job through skills; CI is read through HostPort.checks()</text>
+  <text x="550" y="583" text-anchor="middle" fill="#666" font-size="11">and deploy triggers through a per-CI reader, like readers/ for agent hosts.</text>
+</svg>
