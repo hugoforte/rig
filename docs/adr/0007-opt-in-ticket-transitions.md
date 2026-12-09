@@ -36,7 +36,7 @@ ordered list of state names (a path, for a workflow that needs hops):
 The moments are rig's own:
 
 - `started`: `rig new` binds a ticket to a work (`--key` or `--ticket`), or `rig ticket <key>`
-  binds one later.
+  binds one later to a work that is still open.
 - `prOpened`: `rig pr` opens the work's pull request (the first open, not a refresh).
 - `landed`: `rig close` finds every pull request of the work merged, not on `--abandoned` and not
   on a close forced past an unmerged one.

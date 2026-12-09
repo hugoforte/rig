@@ -255,6 +255,18 @@ test('rig close --abandoned neither moves the ticket nor lists a move', () => {
   assert.equal(status('PROJ-60'), 'In Progress')
 })
 
+test('rig ticket on a closed or abandoned work records the key and starts nothing', () => {
+  setTracker(JIRA)
+  seed('PROJ-61')
+  pushed('stopped-late', '--title', 'Stopped late', '--no-ticket')
+  assert.equal(rig(['close', '--work', 'stopped-late', '--abandoned', '--yes']).code, 0)
+  const r = rig(['ticket', 'PROJ-61', '--work', 'stopped-late'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /recorded PROJ-61 on stopped-late/)
+  assert.match(r.out, /stopped-late is abandoned, so PROJ-61 was not moved/)
+  assert.equal(status('PROJ-61'), 'To Do')
+})
+
 test('rig reopen on a mapped org moves nothing, and its comment says when rig moves the ticket', () => {
   setTracker(JIRA)
   seed('PROJ-61')

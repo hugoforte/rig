@@ -3162,7 +3162,8 @@ cmds.ticket = ({ flags, positional }) => {
   commitAs(id, key)
   saveWork(cfg, work)
   ok(`recorded ${key} on ${id}`)
-  // Bound later, it is started on now, as one `rig new` binds is.
+  // Bound later, it is started on now, as one `rig new` binds is; a stopped work starts nothing.
+  if (work.closedAt) return say(C.dim(`  ${id} is ${work.abandonedAt ? 'abandoned' : 'closed'}, so ${key} was not moved`))
   moveTickets(plannedMoves(cfg, work, 'started', [key]))
 }
 
