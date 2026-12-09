@@ -572,7 +572,7 @@ test('prTiming: a lookup GitHub refused is an error, never a work with no first 
     assert.equal(answer.firstCommitAt, null)
     assert.match(answer.error, /gh not found on PATH/)
 
-    // terminalPr is the narrow shape a MERGED pr is stored in (`rig close`, `rig backfill`):
+    // terminalPr is the narrow shape a merged pr is stored in (`rig close`, `rig backfill`):
     // the same refusal turns into "nothing to store", never a record built from guesses —
     // the no-negative-caching half of the contract. Reusing this test's GitHub, rather than
     // pointing `RIG_FAKE_GITHUB` at a second fixture: the adapter rig.mjs picks is resolved

@@ -65,7 +65,7 @@ const recordedPr = (entry, branch) => {
 function repoVerdict (entry, s, branch) {
   const recorded = recordedPr(entry, branch)
   // The live lookup wins when it answered: a branch can carry a second PR after the first
-  // merged, and an OPEN one must still block even though a record exists. A lookup that
+  // merged, and an open one must still block even though a record exists. A lookup that
   // *failed* is settled by the record instead — `repoEntryJson` already treats a stored
   // record as having nothing left to refuse, and this agrees with it.
   const merged = s.pr ? s.pr.state === MERGED : Boolean(recorded)

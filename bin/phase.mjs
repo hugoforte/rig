@@ -59,8 +59,6 @@ export const GATES = { designed: 'designedAt', reviewed: 'reviewedAt', learned: 
 export const STOP_WORDS = { repos: 'the repo set', design: 'the design' }
 export const STOPPABLE = Object.keys(STOP_WORDS)
 
-const MERGED = 'merged'
-
 // The gates a record has passed, each with its date, in the order they were passed: a lesson
 // review recorded after the close is listed after it. Ties keep the order of `GATES`.
 export const gatesOf = work =>

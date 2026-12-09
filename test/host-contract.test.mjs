@@ -338,13 +338,16 @@ test('the host modules load no host adapter, so bin/release.mjs writes its chang
   }
 })
 
-test('the core names no GitHub state:a pull request, its checks and its review reach it in rig words', () => {
+test('nothing in bin/ but the GitHub adapter and bin/hosts/ names a GitHub state, the rest reads rig words', () => {
   // Every word GitHub's PullRequestState, StatusState, CheckConclusionState,
   // PullRequestReviewDecision, PullRequestReviewState, MergeableState and MergeStateStatus say,
   // quoted however a comparison or a comment would quote it.
   const github = /['"`](OPEN|MERGED|CLOSED|SUCCESS|FAILURE|ERROR|PENDING|EXPECTED|NEUTRAL|SKIPPED|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STALE|STARTUP_FAILURE|APPROVED|CHANGES_REQUESTED|REVIEW_REQUIRED|COMMENTED|DISMISSED|MERGEABLE|CONFLICTING|UNKNOWN|CLEAN|DIRTY|BLOCKED|BEHIND|UNSTABLE|HAS_HOOKS|DRAFT)['"`]/
-  const core = ['rig.mjs', 'doctor.mjs', 'next.mjs', 'phase.mjs', 'stages.mjs', 'workstate.mjs', 'dash.mjs']
-  const hits = core.flatMap(file => fs.readFileSync(path.join(ROOT, 'bin', file), 'utf8').split('\n')
+  const bin = path.join(ROOT, 'bin')
+  const mapped = file => file === 'github.mjs' || file.startsWith('hosts/')
+  const files = fs.readdirSync(bin, { recursive: true }).map(f => f.split(path.sep).join('/')).filter(f => f.endsWith('.mjs') && !mapped(f))
+  assert.ok(files.includes('rig.mjs') && files.includes('providers/github.mjs'), 'the scan reaches bin/ and the folders under it')
+  const hits = files.flatMap(file => fs.readFileSync(path.join(bin, file), 'utf8').split('\n')
     .flatMap((line, i) => github.test(line) ? [`${file}:${i + 1}: ${line.trim()}`] : []))
   assert.deepEqual(hits, [], 'a host\'s words are mapped to rig\'s in bin/hosts/ (DESIGN.md decision 244)')
 })
