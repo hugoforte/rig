@@ -3,10 +3,12 @@
 //
 // Every provider is made by its module's `make({ adapter })`, where `adapter` is a getter for
 // the module's adapter in bin/github.mjs, bin/jira.mjs or bin/linear.mjs, so an adapter is only
-// made for a tracker some ticket is actually in. Each answers the same members:
+// made for a tracker some ticket is actually in. Each answers these members; the ones marked
+// optional are present only where the note says:
 //   kind, label          its name in rig.json, and in what rig says
 //   can                  { fetch, create, comment, close, transition, fields, parent }
-//   footer               the line added to a comment where rig does not close the ticket
+//   footer               optional: where it comments and does not close, the line a comment ends with
+//   sameKey(a, b)        optional: whether two keys it owns name one ticket, where that is not `===`
 //   flagUsage, parseFlag(org, arg)   its part of `rig init --tracker org=<kind>[:arg]`
 //   configProblems(config, org, { create })   what `tracker.<org>` lacks, as sentences
 //   claims(config)       the key prefix that org's config claims, or null
@@ -15,11 +17,13 @@
 //   linkScope(key)       whose visibility decides whether a body may link the context doc;
 //                        null where the link is always written
 //   ignoredOptions({ fields, parent })   the warnings for create options it does not take
-//   previewCreate(input) the lines `rig new --ticket --dry-run` prints
-//   prepareCreate(input) { doing, send }: every lookup made, nothing written until `send()`
-//   create(input)        the new key
-//   fetch(key, route), comment(key, body, route), close(key)   where `can` says so
-//   check(), checkLine(result)   whether its tool or key is here, for init and doctor
+//   previewCreate(input) optional, where `can.create`: the lines `rig new --ticket --dry-run` prints
+//   prepareCreate(input) optional, where `can.create`: { doing, send }, every lookup made and
+//                        nothing written until `send()`
+//   create(input)        optional, where `can.create`: the new key
+//   fetch(key, route), comment(key, body, route), close(key)   optional, each where `can` says so
+//   check(), checkLine(result)   optional: whether its tool or key is here, for init and doctor,
+//                        and the line init says when it is not
 // Providers return data and throw TrackerError or RigError; printing is bin/rig.mjs's.
 import { RigError } from '../errors.mjs'
 import * as github from './github.mjs'

@@ -36,7 +36,9 @@ tracker some ticket is in, and `RIG_FAKE_*` still swaps in the in-memory adapter
 - `kind`, `label`, and `can`: `{ fetch, create, comment, close, transition, fields, parent }`,
   what the tracker supports, declared rather than inferred from the kind. `transition` is false
   for every tracker today.
-- `footer`: the line a comment ends with where rig does not close the ticket.
+- `footer` (optional, present where rig comments and does not close): the line a comment ends with.
+- `sameKey(a, b)` (optional): whether two keys the provider owns name one ticket, where that is
+  not plain equality (GitHub reads `owner/repo` without case).
 - `flagUsage` and `parseFlag(org, arg)`: the tracker's part of `rig init --tracker`.
 - `configProblems(config, org, { create })`: what `tracker.<org>` lacks, as sentences.
 - `claims(config)`, `owns(key)`, `placeOf(key)`: the routing facts. A key a provider owns is
@@ -45,10 +47,12 @@ tracker some ticket is in, and `RIG_FAKE_*` still swaps in the in-memory adapter
 - `linkScope(key)`: the place whose visibility decides whether a body may link the context doc,
   or null where the link is always written. This replaces every `key.split('#')` in the
   write-backs.
-- `previewCreate`, `prepareCreate`, `create`: what `--dry-run` prints, the create with every
-  lookup made and nothing written until it is sent, and the new key.
-- `fetch`, `comment`, `close`, where `can` says so; `check()` and `checkLine()` for the presence
-  checks of `rig init` and `rig doctor`.
+- `previewCreate`, `prepareCreate`, `create` (optional, present where `can.create`): what
+  `--dry-run` prints, the create with every lookup made and nothing written until it is sent,
+  and the new key.
+- `fetch`, `comment`, `close` (optional, each present where `can` says so).
+- `check()` and `checkLine()` (optional, present where the tracker needs a tool or a key on the
+  machine): the presence checks of `rig init` and `rig doctor`.
 
 **No tracker kind is named outside `bin/providers/`.** `bin/rig.mjs` asks the provider, and a test
 reads `bin/rig.mjs` and fails on a kind comparison, a key split or a direct tracker adapter call.

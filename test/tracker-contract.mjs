@@ -41,9 +41,14 @@ export function trackerContract (name, setup) {
     assert.equal(typeof provider.label, 'string')
     assert.deepEqual(Object.keys(provider.can).sort(), [...CAN].sort())
     for (const c of CAN) assert.equal(typeof provider.can[c], 'boolean', `can.${c}`)
+    assert.equal(typeof provider.flagUsage, 'string')
     for (const member of ['parseFlag', 'configProblems', 'claims', 'owns', 'placeOf', 'linkScope', 'ignoredOptions']) {
       assert.equal(typeof provider[member], 'function', member)
     }
+    for (const member of ['sameKey', 'check', 'checkLine']) {
+      if (member in provider) assert.equal(typeof provider[member], 'function', `${member}, where present`)
+    }
+    assert.equal('check' in provider, 'checkLine' in provider, 'a check comes with the line that says it failed')
     assert.equal(typeof provider.fetch === 'function', provider.can.fetch, 'fetch is there exactly when can.fetch')
     assert.equal(typeof provider.close === 'function', provider.can.close, 'close is there exactly when can.close')
     assert.equal(typeof provider.comment === 'function', provider.can.comment, 'comment is there exactly when can.comment')
