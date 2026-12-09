@@ -18,11 +18,12 @@ export { isProjectKey, isGithubKey } from './providers/keys.mjs'
 //
 // A `PROJ-123` key goes, in order:
 //   1. to the org whose tracker claims its prefix (a Jira `project`, a Linear `team`), whichever
-//      orgs the work has; where two kinds claim it, to the claim the work's own org makes;
+//      orgs the work has; where two orgs claim it, of one kind or two, to the one claim the
+//      work's own orgs make;
 //   2. to the one kind of tracker the work's orgs keep;
 //   3. when they keep none, to the one kind the data root keeps, which is where `rig new --key`
 //      fetched it from before the work had repos.
-// Two kinds that could hold it are not guessed between.
+// Two claims, or two kinds that could hold it, are not guessed between.
 export function trackerOfKey (trackers, key, orgs) {
   const owners = ownersOf(key)
   if (!owners.length) return { kind: 'unknown', reason: `"${key}" is neither PROJ-123 nor owner/repo#n` }
@@ -36,11 +37,14 @@ export function trackerOfKey (trackers, key, orgs) {
   const who = held => held.map(([org, t]) => `${org} (${t.kind})`).join(' and ')
   const route = ([org, config]) => ({ kind: config.kind, org, config })
 
-  let claims = entries.filter(([, t]) => claimOf(t) === prefix)
-  if (kindsOf(claims).length > 1 && kindsOf(claims.filter(inWork)).length === 1) claims = claims.filter(inWork)
+  // Two claims of one kind are no more one place than two of different kinds: two Jira sites can
+  // each have the project. The one claim the work's own orgs make is the answer, and else none is.
+  const claims = entries.filter(([, t]) => claimOf(t) === prefix)
+  const ours = claims.filter(inWork)
+  if (claims.length === 1) return route(claims[0])
+  if (ours.length === 1) return route(ours[0])
   if (claims.length) {
-    return kindsOf(claims).length === 1 ? route(claims[0])
-      : { kind: 'ambiguous', reason: `${who(claims)} both claim ${prefix}; give the work a repo in one of those orgs, or the prefix to one of them only` }
+    return { kind: 'ambiguous', reason: `${who(claims)} both claim ${prefix}; give the work a repo in one of those orgs, or the prefix to one of them only` }
   }
   for (const held of [entries.filter(inWork), entries]) {
     const kinds = kindsOf(held)

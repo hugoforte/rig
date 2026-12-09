@@ -211,7 +211,7 @@ Point an org at its tracker and `rig new` insists on a ticket decision: `--key P
 rig init --tracker your-org=github:your-org/planning     # or your-org=jira:PROJ, your-org=linear:ABC, your-org=none
 ```
 
-A ticket is told in the tracker its org keeps, never the one its key looks like: `ABC-123` is a Jira key and a Linear key alike. A key whose prefix an org claims (a Jira `project`, a Linear `team`) goes to that org's tracker; any other `ABC-123` key goes to the one kind of tracker the work's orgs keep; an `owner/repo#7` key is always GitHub's. An org whose tracker is `none` has its tickets passed over at `rig close` in one line, and nothing is sent.
+A ticket is told in the tracker its org keeps, never the one its key looks like: `ABC-123` is a Jira key and a Linear key alike. A key whose prefix an org claims (a Jira `project`, a Linear `team`) goes to that org's tracker (where two orgs claim it, to the one of them the work is in, and otherwise to neither); any other `ABC-123` key goes to the one kind of tracker the work's orgs keep; an `owner/repo#7` key is always GitHub's. An org whose tracker is `none` has its tickets passed over at `rig close` in one line, and nothing is sent.
 
 rig comments on a ticket and leaves its state alone, unless the org asks it to move tickets. A Jira or Linear org opts in with `transitions` in its `rig.json` tracker entry, mapping rig's moments to its own state names: `started` when `rig new` or `rig ticket` binds a ticket to an open work, `prOpened` when `rig pr` opens a pull request, `landed` when `rig close` finds every PR merged (not an abandoned close, nor one forced past an unmerged PR). A value is a state, or a list of states walked in order where the workflow has no direct step:
 

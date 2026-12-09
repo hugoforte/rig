@@ -1779,15 +1779,16 @@ function plannedMove (key, route, tracker, moment, carriers) {
 }
 
 // The moves `moment` asks of a work's tickets (`keys`, the work's own by default). A work that
-// declined a ticket moves none, whatever key its id holds.
-function plannedMoves (cfg, work, moment, keys = work.tickets || []) {
+// declined a ticket moves none, whatever key its id holds. `routes` gives the route of a key rig
+// knows better than its prefix does, such as one it just opened in a named org's tracker.
+function plannedMoves (cfg, work, moment, keys = work.tickets || [], { routes = {} } = {}) {
   if (work.ticketsDeclined) return []
   let carriers = null
   const lookup = key => (carriers ??= carriedElsewhere(cfg, work, {
     onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's tickets is unknown, and those are not moved: ${records.join(', ')}`),
   }))(key)
   return keys.flatMap(key => {
-    const route = routeTicket(cfg, work, key)
+    const route = routes[key] ?? routeTicket(cfg, work, key)
     if (untoldBecause(key, route)) return []
     const move = plannedMove(key, route, trackerProviders()[route.kind], moment, lookup)
     return move ? [move] : []
@@ -2783,6 +2784,7 @@ cmds.new = ({ flags, positional }) => {
   if (chat) recordChat(work, chat)
   saveWork(cfg, work)
 
+  const routes = {}
   if (flags.ticket && work.tickets.length) {
     warn(`--ticket${parent ? ' and --parent' : ''} ignored: the work already has ${work.tickets.join(', ')}`)
   } else if (flags.ticket) {
@@ -2790,11 +2792,14 @@ cmds.new = ({ flags, positional }) => {
     if (created) {
       work.tickets.push(created)
       saveWork(cfg, work)
+      // Moved where it was opened, which its prefix alone may not say when two orgs claim it.
+      const { org } = trackerFor(cfg, flags.org)
+      routes[created] = { kind: cfg.tracker[org].kind, org, config: cfg.tracker[org] }
     }
   }
   // The ticket is bound, so the work has started on it, where the org maps `started`; a work
   // that declined one moves nothing (`plannedMoves`).
-  moveTickets(plannedMoves(cfg, work, 'started'))
+  moveTickets(plannedMoves(cfg, work, 'started', undefined, { routes }))
 
   ok(`created work ${C.bold(id)}`)
   say(`  record   ${recordFile(id)}`)

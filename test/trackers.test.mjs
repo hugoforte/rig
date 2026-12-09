@@ -49,9 +49,16 @@ test('trackerOfKey: two kinds that could hold an unclaimed key are not guessed b
   assert.match(r.reason, /a \(jira\) and b \(linear\)/)
 })
 
-test('trackerOfKey: two orgs claiming one prefix in the same kind of tracker reach it; in two kinds, neither is guessed', () => {
-  const same = { a: { kind: 'jira', project: 'PP' }, b: { kind: 'jira', project: 'PP' } }
-  assert.equal(trackerOfKey(same, 'PP-1', []).kind, 'jira')
+test('trackerOfKey: two orgs claiming one prefix go to the one of them the work is in, and otherwise neither is guessed', () => {
+  // Two Jira sites can each have a PP project, so the same kind is no answer on its own.
+  const same = { a: { kind: 'jira', project: 'PP', via: 'rest', site: 'a.example.invalid' }, b: { kind: 'jira', project: 'PP', via: 'rest', site: 'b.example.invalid' } }
+  assert.deepEqual(trackerOfKey(same, 'PP-1', ['b']), { kind: 'jira', org: 'b', config: same.b })
+  assert.deepEqual(trackerOfKey(same, 'PP-1', ['a', 'c']), { kind: 'jira', org: 'a', config: same.a })
+  for (const orgs of [[], ['c'], ['a', 'b']]) {
+    const r = trackerOfKey(same, 'PP-1', orgs)
+    assert.equal(r.kind, 'ambiguous', orgs.join())
+    assert.match(r.reason, /a \(jira\) and b \(jira\) both claim PP/)
+  }
   const split = { a: { kind: 'jira', project: 'PP' }, b: { kind: 'linear', team: 'PP' } }
   assert.equal(trackerOfKey(split, 'PP-1', []).kind, 'ambiguous')
 })
@@ -525,6 +532,27 @@ test('two orgs at two Jira sites: each ticket is fetched and commented at its ow
     assert.ok(calls.includes('example.atlassian.net commentIssue XYZ-1'), calls.join('\n'))
     assert.deepEqual(calls.filter(c => /ABC-1/.test(c) && !c.startsWith('acme.')), [])
     assert.deepEqual(calls.filter(c => /XYZ-1/.test(c) && !c.startsWith('example.')), [])
+  } finally {
+    fs.writeFileSync(file, was)
+  }
+})
+
+test('two orgs claiming one Jira project at two sites: a ticket rig new --ticket --org opens is moved at that org\'s site', () => {
+  const file = path.join(install.dataRoot, 'rig.json')
+  const was = fs.readFileSync(file, 'utf8')
+  const at = site => ({ kind: 'jira', project: 'ABC', type: 'Story', via: 'rest', site, transitions: { started: 'In Progress' } })
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), orgs: ['acme', 'beta'], tracker: {
+    acme: at('acme.atlassian.net'),
+    beta: at('example.atlassian.net'),
+  } }, null, 2))
+  fs.writeFileSync(jiraRestState, JSON.stringify({ issues: {} }))
+  try {
+    const r = install.rig(['new', 'samekey', '--title', 'Same key', '--ticket', '--org', 'beta'], { input: 'The brief.', ...withRestFake() })
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.out, /moved ABC-1: To Do -> In Progress/)
+    const calls = readJson(jiraRestState).calls
+    assert.ok(calls.includes('example.atlassian.net transition ABC-1'), calls.join('\n'))
+    assert.deepEqual(calls.filter(c => c.startsWith('acme.')), [], 'nothing reached the other org\'s site')
   } finally {
     fs.writeFileSync(file, was)
   }
