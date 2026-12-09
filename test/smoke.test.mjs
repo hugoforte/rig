@@ -458,7 +458,8 @@ test('--field name=value,... overrides the org\'s configured default', () => {
   assert.equal(r.code, 0, r.out)
   const record = readJson(path.join(dataRoot, 'work', 't6', 'work.json'))
   const issue = twg().issues[record.tickets[0]]
-  assert.equal(issue.fields.customfield_10058, '5')
+  // A --field value that reads as JSON is that JSON; twg's argument is `customfield_10058=5` either way.
+  assert.equal(issue.fields.customfield_10058, 5)
 })
 
 // A dry run, so no GitHub issue is made to move the numbering the tests below rely on.

@@ -77,6 +77,37 @@ test('jiraViaRest: field metadata carries system fields, so components resolve w
   assert.throws(() => jira.fieldMetadata('PROJ', 'Epic'), /PROJ has no issue type "Epic" \(it has Story, Bug\)/)
 })
 
+test('jiraViaRest: a system field matches its metadata entry by id, as rig.json spells it in either case', () => {
+  const { jira } = rest({
+    issueTypes: [{ id: '10001', name: 'Story' }],
+    fields: { 10001: [{ fieldId: 'fixVersions', key: 'fixVersions', name: 'Fix versions', allowedValues: [{ id: '30001', name: '2025' }] }] },
+  })
+  for (const key of ['fix_versions', 'fixVersions']) {
+    const t = { org: 'acme', project: 'PROJ', type: 'Story', fields: { [key]: ['2025'] } }
+    assert.deepEqual(resolveJiraFields(jira, t, [], { systemFallback: false }).fields, { fixVersions: ['2025'] }, key)
+  }
+})
+
+test('jiraViaRest: a version or a priority is sent by name, even one made of digits, and components by the id rig resolved', () => {
+  const { jira, issues } = rest()
+  jira.createIssue({
+    project: 'PROJ', type: 'Story', summary: 's', description: 'd',
+    fields: { components: ['10001'], fixVersions: ['2025'], versions: '2024', priority: '1' },
+  })
+  const f = issues['PROJ-1'].fields
+  assert.deepEqual([f.components, f.fixVersions, f.versions, f.priority], [[{ id: '10001' }], [{ name: '2025' }], [{ name: '2024' }], { name: '1' }])
+})
+
+test('jiraViaRest: a --field value reaches Jira as JSON when it reads as JSON, as twg reads it', () => {
+  const { jira } = rest({
+    issueTypes: [{ id: '10001', name: 'Story' }],
+    fields: { 10001: [{ fieldId: 'customfield_10020', name: 'Sprint' }, { fieldId: 'customfield_10016', name: 'Story Points' }, { fieldId: 'customfield_10040', name: 'Team' }] },
+  })
+  const t = { org: 'acme', project: 'PROJ', type: 'Story', fields: {} }
+  assert.deepEqual(resolveJiraFields(jira, t, ['sprint=42', 'story_points=3', 'Team=Core'], { systemFallback: false }).fields,
+    { customfield_10020: 42, customfield_10016: 3, customfield_10040: 'Core' })
+})
+
 test('jiraViaRest: field metadata follows its pages', () => {
   const pages = []
   const request = req => {

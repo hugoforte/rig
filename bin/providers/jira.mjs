@@ -35,13 +35,19 @@ const refuse = msg => { throw new RigError(msg) }
 // `field create-metadata`, never hardcoded; see docs/adr/0001-jira-via-twg.md for why no
 // site's ids may be pasted in here as a shortcut. System fields are the one thing rig knows
 // by heart (JIRA_SYSTEM_FIELDS): their ids are Jira's, not a site's.
-// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins.
+// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins. A value
+// that reads as JSON is that JSON (`sprint=42` is the number 42, `components=["A","B"]` a list),
+// as twg reads a `--field` value (DESIGN.md decision 147), so both ways in send Jira the same
+// thing; anything else is the string it is.
 function mergeFieldOverrides (configuredFields, overrides) {
   const configured = { ...configuredFields }
   for (const o of overrides || []) {
     const eq = o.indexOf('=')
     if (eq < 1) refuse(`--field wants name=value, got "${o}"`)
-    configured[o.slice(0, eq)] = o.slice(eq + 1)
+    const raw = o.slice(eq + 1)
+    let value = raw
+    try { value = JSON.parse(raw) } catch {}
+    configured[o.slice(0, eq)] = value
   }
   return configured
 }
@@ -96,7 +102,9 @@ function resolveJiraField (jiraClient, t, cache, key, value, systemFallback) {
   // create-metadata wins over JIRA_SYSTEM_FIELDS when both know the name: its entry is
   // this project and type's own (the real id and the real allowed values), where the
   // system list is only rig's site-independent fallback for what that endpoint omits.
-  const field = cache.metadata.find(f => f.name.toLowerCase() === name.toLowerCase())
+  // By name, or by id: `fix_versions` names no field "fix_versions", but its id is fixVersions.
+  const ids = [key, systemFieldId(key)].filter(Boolean)
+  const field = cache.metadata.find(f => f.name.toLowerCase() === name.toLowerCase() || ids.includes(f.id))
   if (field) {
     return { id: field.id, value: key === 'components' ? resolveComponentIds(field.allowedValues, field.name, where, value) : value }
   }

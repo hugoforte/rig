@@ -62,13 +62,16 @@ function jiraSays (body, text) {
   return said.length ? said.join('; ') : firstLine(text) || 'no message'
 }
 
-// A value rig resolved for a system field, in the object shape Jira's create takes. An id is a
-// string of digits (what components resolve to); anything else is a name. Custom fields pass as
-// they are: a sprint id and a number of story points are already what Jira takes.
+// A value rig resolved for a system field, in the object shape Jira's create takes. Components
+// arrive as the ids rig resolved them to; a version or a priority is a name, even one made of
+// digits ("2025"). An object passes as it is. Custom fields pass as they are: a sprint id and a
+// number of story points are already what Jira takes.
 function systemValue (id, value) {
-  const ref = v => (typeof v === 'object' && v !== null ? v : /^\d+$/.test(String(v)) ? { id: String(v) } : { name: String(v) })
-  if (['components', 'versions', 'fixVersions'].includes(id)) return (Array.isArray(value) ? value : [value]).map(ref)
-  if (id === 'priority') return ref(value)
+  const ref = as => v => (typeof v === 'object' && v !== null ? v : { [as]: String(v) })
+  const many = as => (Array.isArray(value) ? value : [value]).map(ref(as))
+  if (id === 'components') return many('id')
+  if (id === 'versions' || id === 'fixVersions') return many('name')
+  if (id === 'priority') return ref('name')(value)
   if (id === 'labels') return Array.isArray(value) ? value : [value]
   return value
 }
