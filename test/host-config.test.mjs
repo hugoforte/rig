@@ -32,6 +32,21 @@ test('a host kind rig does not know has doctor warn, naming the org and rig.json
   assert.match(r.out, /! acme: host\.acme in rig\.json names "paper", which is not a host rig knows \(github\)/)
 })
 
+test('doctor warns of a host map that is not one, a kind of its own, and an org nobody lists', () => {
+  const list = withHost(['github'], () => rig(['doctor']))
+  assert.match(list.out, /! host in rig\.json is a list, not a map of org to \{ "kind": … \}/)
+  assert.doesNotMatch(list.out, /acme: host in rig\.json/, 'said once for the map, not again for each org')
+  const stray = withHost({ kind: 'github', beta: { kind: 'github' } }, () => rig(['doctor']))
+  assert.match(stray.out, /! host in rig\.json has a "kind" of its own/)
+  assert.match(stray.out, /! host\.beta in rig\.json is for an org rig\.json does not list in "orgs"/)
+})
+
+test('host.<org> is read without case: ACME names acme\'s host', () => {
+  const r = withHost({ ACME: { kind: 'paper' } }, () => rig(['doctor']))
+  assert.match(r.out, /! acme: host\.ACME in rig\.json names "paper", which is not a host rig knows/)
+  assert.doesNotMatch(r.out, /does not list in "orgs"/)
+})
+
 test('rig pr refuses a work with one org on a host rig does not know before it opens any PR', () => {
   // A second org, beta, with a repo of its own beside acme's billing.
   const ledger = path.join(m.remotesDir, 'beta', 'ledger.git')

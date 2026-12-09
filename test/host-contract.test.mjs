@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { hostContract } from './host-contract.mjs'
 import { githubViaGh, githubInMemory } from '../bin/github.mjs'
 import { make as makeGithub, cloneUrl, specOf, changelogUrl, prFromUrl as githubPr } from '../bin/hosts/github.mjs'
-import { hostPorts, hostOf, hostProblem, hostConfigOf, prFromUrl, HOST_KINDS, DEFAULT_HOST } from '../bin/hosts/index.mjs'
+import { hostPorts, hostOf, hostProblem, hostMapProblems, hostConfigOf, prFromUrl, HOST_KINDS, DEFAULT_HOST } from '../bin/hosts/index.mjs'
 import { RigError } from '../bin/errors.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -168,6 +168,31 @@ test('an org with no host in rig.json is on the default host, and one naming a h
   assert.match(hostProblem({ acme: { kind: 'paper' } }, 'acme'), /^host\.acme in rig\.json names "paper", which is not a host rig knows/)
   assert.match(hostProblem({ acme: 'paper' }, 'acme'), /^host\.acme in rig\.json has no "kind"/)
   assert.throws(() => hostOf(ports, { acme: { kind: 'paper' } }, 'acme'), e => e instanceof RigError && /"paper"/.test(e.message))
+})
+
+test('host.<org> is read without case, as org names are', () => {
+  const ports = hostPorts({})
+  assert.deepEqual(hostConfigOf({ ACME: { kind: 'paper' } }, 'acme'), { kind: 'paper' })
+  assert.match(hostProblem({ ACME: { kind: 'paper' } }, 'acme'), /^host\.ACME in rig\.json names "paper"/)
+  assert.throws(() => hostOf(ports, { Acme: { kind: 'paper' } }, 'acme'), /"paper"/)
+})
+
+test('a host map that is not a map of org to kind is refused, and says what it is instead', () => {
+  const ports = hostPorts({})
+  for (const [hosts, said] of [[[], 'a list'], ['github', 'a string'], [null, 'null']]) {
+    assert.equal(hostProblem(hosts, 'acme'), `host in rig.json is ${said}, not a map of org to { "kind": … }`)
+    assert.deepEqual(hostMapProblems(hosts, ['acme']), [hostProblem(hosts, 'acme')])
+    assert.throws(() => hostOf(ports, hosts, 'acme'), e => e instanceof RigError)
+  }
+})
+
+test('a host map names its problems beyond the listed orgs: a kind of its own, and orgs nobody lists', () => {
+  assert.deepEqual(hostMapProblems(undefined, ['acme']), [])
+  assert.deepEqual(hostMapProblems({ ACME: { kind: 'github' } }, ['acme']), [])
+  assert.deepEqual(hostMapProblems({ kind: 'github', beta: { kind: 'github' } }, ['acme']), [
+    'host in rig.json has a "kind" of its own: it maps each org to its host, as host.<org>: { "kind": … }',
+    'host.beta in rig.json is for an org rig.json does not list in "orgs", so nothing reads it',
+  ])
 })
 
 test('bin/rig.mjs calls no host adapter and writes no host URL: the host port does', () => {

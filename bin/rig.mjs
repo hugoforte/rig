@@ -13,7 +13,7 @@ import { jiraViaRest, jiraRestInMemory, jiraCredentials } from './jira-rest.mjs'
 import { keyFilePath, requestViaNode } from './http.mjs'
 import { trackerOfKey, untrackedKeys, isProjectKey, isGithubKey } from './trackers.mjs'
 import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag, transitionPath, describeTransitions, transitionProblems, movesWhen } from './providers/index.mjs'
-import { hostPorts, hostOf, hostProblem, webUrlOf, prFromUrl } from './hosts/index.mjs'
+import { hostPorts, hostOf, hostProblem, hostMapProblems, hostMapReadable, webUrlOf, prFromUrl } from './hosts/index.mjs'
 import { worktrees, remotesInDirectory } from './worktrees.mjs'
 import { checkouts, unreadable, REAL_MACHINE, LOCK_STALE_MS } from './checkouts.mjs'
 import { NO_PROMPT_ENV, signIn } from './remote-env.mjs'
@@ -7422,10 +7422,12 @@ function doctorRoot (name, loc, hasGit) {
       const unknownKind = holdsTickets(tracker) && !provider ? tracker.kind : null
       // An org with no tracker has no provider line to carry a map's problem, so it is said here.
       const mapProblems = !provider && !unknownKind ? transitionProblems(tracker, org, { can: false, label: 'no tracker' }) : []
-      return { org, identity: effectiveIdentity(cfg, org), tracker, provider, untracked: null, unknownKind, mapProblems, hostProblem: hostProblem(cfg.host, org) }
+      return { org, identity: effectiveIdentity(cfg, org), tracker, provider, untracked: null, unknownKind, mapProblems, hostProblem: hostMapReadable(cfg.host) ? hostProblem(cfg.host, org) : null }
     }),
     // rig.json's whole `tracker` map, which routes a key as a close would.
     trackers: cfg?.tracker || {},
+    // What is wrong with rig.json's `host` map beyond any listed org's own entry.
+    hostProblems: cfg ? hostMapProblems(cfg.host, cfg.orgs) : [],
     drafts: entries.filter(e => e.draft).map(e => e.repo),
     catalogueFreshness: cfg ? catalogueFreshness(root, entries, cfg.mirrorRoot, hasGit) : [],
   }

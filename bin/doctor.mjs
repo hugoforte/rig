@@ -178,6 +178,9 @@ function rootFindings (root, counted = new Set()) {
     // A host rig does not know leaves the org's repos unreachable: no clone, no PR, no merge.
     if (o.hostProblem) out.push(warn(`${o.org}: ${o.hostProblem}`))
   }
+  // A `host` map rig cannot read, or an entry no listed org reads: rig.json says something that
+  // is not happening.
+  for (const problem of root.hostProblems || []) out.push(warn(problem))
 
   // A draft entry is an invitation to correct the catalogue while the repo is still loaded in
   // your head (rule 4), not a fault: it warns and does not count.
@@ -239,7 +242,9 @@ function rootFindings (root, counted = new Set()) {
 //   mirrorRoot        { path, exists }
 //   dataRoots         one per root this installation configures, each
 //                     { name, path, split, exists, state, repoConfig, orgs, trackers, drafts,
-//                     catalogueFreshness }: `trackers` rig.json's whole `tracker` map, `state` is `checkouts.describe()` and null when
+//                     catalogueFreshness, hostProblems }: `hostProblems` what is wrong with
+//                     rig.json's `host` map beyond a listed org's own entry, as sentences;
+//                     `trackers` rig.json's whole `tracker` map, `state` is `checkouts.describe()` and null when
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
 //                     `orgs` is [{ org, identity: { email, source }, tracker, provider,

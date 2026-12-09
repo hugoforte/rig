@@ -38,16 +38,48 @@ export function hostPorts (adapters = {}) {
   return Object.fromEntries(MODULES.map(m => [m.kind, m.make({ adapter: adapters[m.kind] })]))
 }
 
+const isMap = hosts => !!hosts && typeof hosts === 'object' && !Array.isArray(hosts)
+
+// Whether rig.json's `host` is absent or a map, so that each org's entry can be read on its own.
+export const hostMapReadable = hosts => hosts === undefined || isMap(hosts)
+
+// The key of rig.json's `host` map that names `org`, read without case as org names are.
+const keyOf = (hosts, org) => (isMap(hosts) && org != null
+  ? Object.keys(hosts).find(k => k.toLowerCase() === String(org).toLowerCase())
+  : undefined)
+
 // `host.<org>` from rig.json's `host` map, or the default.
-export const hostConfigOf = (hosts, org) => hosts?.[org] ?? DEFAULT_HOST
+export const hostConfigOf = (hosts, org) => {
+  const key = keyOf(hosts, org)
+  return key === undefined ? DEFAULT_HOST : hosts[key]
+}
+
+// What is wrong with the `host` map as a whole, as a sentence, or null: it maps orgs to
+// `{ kind }`, so it is an object.
+const mapProblem = hosts => (hostMapReadable(hosts) ? null
+  : `host in rig.json is ${Array.isArray(hosts) ? 'a list' : hosts === null ? 'null' : `a ${typeof hosts}`}, not a map of org to { "kind": … }`)
 
 // What is wrong with an org's `host.<org>`, as a sentence, or null.
 export function hostProblem (hosts, org) {
-  const config = hosts?.[org]
-  if (config === undefined) return null
-  if (!config || typeof config !== 'object' || !config.kind) return `host.${org} in rig.json has no "kind" (one of ${HOST_KINDS.join(', ')})`
-  if (!HOST_KINDS.includes(config.kind)) return `host.${org} in rig.json names "${config.kind}", which is not a host rig knows (${HOST_KINDS.join(', ')})`
+  const whole = mapProblem(hosts)
+  if (whole) return whole
+  const key = keyOf(hosts, org)
+  if (key === undefined) return null
+  const config = hosts[key]
+  if (!isMap(config) || !config.kind) return `host.${key} in rig.json has no "kind" (one of ${HOST_KINDS.join(', ')})`
+  if (!HOST_KINDS.includes(config.kind)) return `host.${key} in rig.json names "${config.kind}", which is not a host rig knows (${HOST_KINDS.join(', ')})`
   return null
+}
+
+// What is wrong with rig.json's `host` map beyond any one listed org's entry, as sentences: a map
+// that is not one, a `kind` written where an org belongs, and an org the data root does not list.
+export function hostMapProblems (hosts, orgs = []) {
+  const whole = mapProblem(hosts)
+  if (whole) return [whole]
+  const listed = new Set(orgs.map(o => o.toLowerCase()))
+  return Object.keys(hosts ?? {}).filter(k => !listed.has(k.toLowerCase())).map(k => (k === 'kind'
+    ? 'host in rig.json has a "kind" of its own: it maps each org to its host, as host.<org>: { "kind": … }'
+    : `host.${k} in rig.json is for an org rig.json does not list in "orgs", so nothing reads it`))
 }
 
 // The host an org's repos live on, or a RigError naming what rig.json got wrong.

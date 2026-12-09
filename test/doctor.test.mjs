@@ -355,6 +355,12 @@ test('a host kind rig does not know is a problem doctor counts, named with the o
   assert.equal(problemCount(found), 1)
 })
 
+test('what is wrong with a root\'s host map beyond its orgs is said, and counts', () => {
+  const found = doctorFindings(snap({ dataRoots: [root({ hostProblems: ['host.beta in rig.json is for an org rig.json does not list in "orgs", so nothing reads it'] })] }))
+  assert.equal(only(found, /host\.beta/).verdict, 'warn')
+  assert.equal(problemCount(found), 1)
+})
+
 test('an installation that knows one root never names it — there is nothing to tell it from', () => {
   const found = doctorFindings(snap({ dataRoots: [root({ name: 'hugoforte' })] }))
   assert.equal(only(found, /^data root$/).dim, 'C:\\rig-data')
