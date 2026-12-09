@@ -150,9 +150,16 @@ export function make ({ adapter } = {}) {
       if (!/^[A-Z][A-Z0-9]+$/.test(arg || '')) throw new RigError(`--tracker: ${org}=jira needs :PROJECTKEY (upper case, as in ticket keys)`)
       return { kind, project: arg }
     },
-    configProblems (config, org, { create = false } = {}) {
-      if (create) return config.project && config.type ? [] : [`tracker for ${org} is Jira but is missing "project" or "type" in rig.json`]
-      return config.project ? [] : [`tracker for ${org} is Jira but has no "project" in rig.json`]
+    // With `create`, also what the create's own `--field` overrides (`fields`) get wrong, and
+    // what the fields they make cannot resolve without asking Jira: everything a create would
+    // refuse before it reaches twg.
+    configProblems (config, org, { create = false, fields: overrides = [] } = {}) {
+      if (!create) return config.project ? [] : [`tracker for ${org} is Jira but has no "project" in rig.json`]
+      if (!config.project || !config.type) return [`tracker for ${org} is Jira but is missing "project" or "type" in rig.json`]
+      const malformed = overrides.find(o => o.indexOf('=') < 1)
+      if (malformed !== undefined) return [`--field wants name=value, got "${malformed}"`]
+      const { sprint } = mergeFieldOverrides(config.fields, overrides)
+      return sprint === 'active' && !config.board ? [`tracker for ${org} has fields.sprint "active" but no "board" in rig.json`] : []
     },
     claims: config => config.project || null,
     owns: isProjectKey,

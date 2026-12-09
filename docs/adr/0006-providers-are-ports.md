@@ -81,10 +81,14 @@ provider stands on is planned for a later stage. Until it lands, Jira is reached
   rather than edits across `bin/rig.mjs`.
 - `closes` is gone. A tracker that closes tickets but has no `owner/repo` keys now works in the
   write-backs, since the link decision asks `linkScope`, not the key's shape.
-- Behavior is unchanged with one exception: `rig new --ticket` asks every tracker's create
-  problems (GitHub's missing `repo`, Jira's missing `project` or `type`) before the record is
-  made, as it already did for Linear's missing `team`, so a gap in rig.json no longer leaves a
-  half-made work behind. The messages are the same.
+- Behavior is unchanged with two exceptions, both refusals that now come before the record is
+  made rather than after, with the same messages. A `rig new --ticket` that will create a ticket
+  asks every tracker's create problems first, as it already did for Linear's missing `team`:
+  GitHub's missing `repo`, Jira's missing `project` or `type`, a Jira `sprint: "active"` with no
+  `board`, and a `--field` with no `=`. And a tracker kind rig does not know is refused there
+  too. So nothing rig can see without asking the tracker leaves a half-made work behind; what
+  only the tracker can answer (an unknown field name or component, a board with no active
+  sprint) is still found at the create, after the record exists.
 - `rig doctor`'s output lines are still written in `bin/doctor.mjs`; only the facts behind them
   come from the providers. Moving those lines, validating `tracker.<org>` when rig.json loads,
   the capability line per org, and opt-in transitions are later stages of the review's

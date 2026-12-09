@@ -239,6 +239,18 @@ test('an unknown tracker kind refuses --ticket before the work is made', () => {
   refusedBeforeTheRecord('unknown-kind', { kind: 'paper' }, /unknown tracker kind "paper" for acme/)
 })
 
+test('a Jira sprint set to active with no board refuses --ticket before the work is made', () => {
+  refusedBeforeTheRecord('boardless', { kind: 'jira', project: 'ABC', type: 'Story', fields: { sprint: 'active' } },
+    /tracker for acme has fields\.sprint "active" but no "board" in rig\.json/)
+  refusedBeforeTheRecord('boardless-flag', { kind: 'jira', project: 'ABC', type: 'Story' },
+    /tracker for acme has fields\.sprint "active" but no "board" in rig\.json/, ['--field', 'sprint=active'])
+})
+
+test('a --field with no equals sign refuses --ticket on a Jira tracker before the work is made', () => {
+  refusedBeforeTheRecord('fieldless', { kind: 'jira', project: 'ABC', type: 'Story' },
+    /--field wants name=value, got "story_points"/, ['--field', 'story_points'])
+})
+
 test('a --ticket that will create nothing is ignored, however little the tracker has to create with', () => {
   setTracker({ kind: 'github' })
   let r = install.rig(['new', 'keyed', '--key', 'acme/app#3', '--title', 'Keyed', '--ticket'], { input: 'brief' })

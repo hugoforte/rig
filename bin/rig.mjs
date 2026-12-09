@@ -1554,13 +1554,15 @@ const mayLinkOn = (tracker, key) => {
   return scope ? linkOrSay(scope) : true
 }
 
-// What `tracker.<org>` lacks for `rig new --ticket` to create in it, refused in the provider's
-// words. Asked before the record exists, so a gap in rig.json never leaves a half-made work.
-function trackerToCreateIn (cfg, orgFlag) {
+// What `tracker.<org>` lacks for `rig new --ticket` to create in it, and what the create's
+// `--field` overrides get wrong, refused in the provider's words. Asked before the record exists,
+// so nothing rig can see without asking the tracker leaves a half-made work; what only the
+// tracker can answer (a field name, a component, an active sprint) is still found at the create.
+function trackerToCreateIn (cfg, orgFlag, fields = []) {
   const t = trackerFor(cfg, orgFlag)
   const tracker = trackerProviders()[t.kind]
   if (!tracker?.can.create) die(`unknown tracker kind "${t.kind}" for ${t.org}`)
-  const [problem] = tracker.configProblems(t, t.org, { create: true })
+  const [problem] = tracker.configProblems(t, t.org, { create: true, fields })
   if (problem) die(problem)
   return { t, tracker }
 }
@@ -1571,7 +1573,7 @@ function trackerToCreateIn (cfg, orgFlag) {
 // context doc, which is the design (DESIGN.md §7.1); Jira (docs/adr/0001-jira-via-twg.md)
 // and Linear get the whole brief.
 function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields = [], parent } = {}) {
-  const { t, tracker } = trackerToCreateIn(cfg, orgFlag)
+  const { t, tracker } = trackerToCreateIn(cfg, orgFlag, fields)
   for (const line of tracker.ignoredOptions({ fields, parent })) warn(line)
   const input = {
     config: t, summary: work.title || work.id, brief, fields, parent,
@@ -2526,7 +2528,7 @@ cmds.new = ({ flags, positional }) => {
     }
     // Only where a ticket will be created: a work that already has one ignores --ticket below,
     // and a dry run is checked by the preview, after it knows whether the work has one.
-    if (!dryRun && !keys.length && !idKey) trackerToCreateIn(cfg, flags.org)
+    if (!dryRun && !keys.length && !idKey) trackerToCreateIn(cfg, flags.org, fieldOverrides)
   }
   // The ticket decision must be explicit whenever it could matter (DESIGN direction:
   // "gates, not stages"). A data root with no live tracker anywhere has no decision to make.
