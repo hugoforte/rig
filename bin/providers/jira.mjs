@@ -1,13 +1,15 @@
 // Jira as a tracker, over whichever adapter the org's `tracker.<org>.via` names: `twg`
 // (bin/jira.mjs, docs/adr/0001-jira-via-twg.md), the default when `via` is absent, or `rest`
 // (bin/jira-rest.mjs, Jira Cloud's REST API at the org's `site`). A `PROJ-123` key is placed by
-// the org whose `project` claims its prefix. rig comments on a Jira ticket but never moves it:
-// that is org workflow. A created ticket carries the whole brief and always links the context
+// the org whose `project` claims its prefix. rig comments on a Jira ticket, and moves it only
+// where the org maps rig's moments to its own states in `transitions` (ADR 0007), by the
+// transitions Jira offers toward each named state. A created ticket carries the whole brief and always links the context
 // doc, since its readers may have no access to the data root and the link is no leak there.
 import { RigError, TrackerError } from '../errors.mjs'
 import { fieldValue } from '../jira.mjs'
 import { isJiraSite } from '../jira-rest.mjs'
 import { isProjectKey } from './keys.mjs'
+import { transitionProblems, walkTransitions } from './transitions.mjs'
 
 export const kind = 'jira'
 
@@ -182,8 +184,9 @@ export function make ({ adapter = {} } = {}) {
   return {
     kind,
     label: 'Jira',
-    can: { fetch: true, create: true, comment: true, close: false, transition: false, fields: true, parent: true },
-    footer: 'rig does not transition Jira tickets — move this one yourself.',
+    can: { fetch: true, create: true, comment: true, close: false, transition: true, fields: true, parent: true },
+    // Said where rig moves the ticket nowhere at the close: an org that maps no `landed`.
+    footer: 'rig does not move this ticket: move it yourself.',
     flagUsage: 'org=jira[+twg|+rest]:KEY[@site]',
     vias: VIAS,
     // `variant` is the `+twg` or `+rest` the flag gave, written as `via`; with none, `via` is left
@@ -202,6 +205,8 @@ export function make ({ adapter = {} } = {}) {
     configProblems (config, org, { create = false, fields: overrides = [] } = {}) {
       const via = viaProblems(config, org)
       if (via.length) return via
+      const moves = transitionProblems(config, org, { can: true, label: 'Jira' })
+      if (moves.length) return moves
       if (!create) return config.project ? [] : [`tracker for ${org} is Jira but has no "project" in rig.json`]
       if (!config.project || !config.type) return [`tracker for ${org} is Jira but is missing "project" or "type" in rig.json`]
       // A site this machine will not send its token to is known without asking Jira.
@@ -237,6 +242,11 @@ export function make ({ adapter = {} } = {}) {
     // names the fix.
     fetch: (key, route) => reach(route, key).getIssue(key),
     comment: (key, body, route) => reach(route, key).commentIssue(key, body),
+    // Along `path` (transitions.mjs), by the transitions Jira offers at each step.
+    transition (key, path, route) {
+      const a = reach(route, key)
+      return walkTransitions(key, path, { status: () => a.status(key), offered: () => a.transitions(key), move: t => a.transition(key, t.id) })
+    },
     via: config => VIA_LABEL[viaOf(config)] ?? `"${viaOf(config)}"`,
     // One answer per way in (and per site), asked once per run.
     check (config = {}, org = 'the org') {

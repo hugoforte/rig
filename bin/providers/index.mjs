@@ -22,6 +22,12 @@
 //                        nothing written until `send()`
 //   create(input)        optional, where `can.create`: the new key
 //   fetch(key, route), comment(key, body, route), close(key)   optional, each where `can` says so
+//   transition(key, path, route)   optional, where `can.transition`: moves the ticket along
+//                        `path`, the states `tracker.<org>.transitions` maps a moment to
+//                        (transitions.mjs, ADR 0007), and answers { from, to, hops }; a state
+//                        it cannot reach is a TrackerError naming where the ticket is
+//   configProblems also says what `transitions` gets wrong, and refuses it outright where the
+//   tracker cannot transition, so a map is never silently ignored
 //   vias                 optional: the ways in an org may choose with `tracker.<org>.via`, the
 //                        first the default; `--tracker org=<kind>+<via>:arg` picks one
 //   via(config)          optional: the tool or API an org's config reaches it through, for
@@ -35,6 +41,8 @@ import * as github from './github.mjs'
 import * as jira from './jira.mjs'
 import * as linear from './linear.mjs'
 import * as none from './none.mjs'
+
+export { transitionPath, describeTransitions, transitionProblems, MOMENTS } from './transitions.mjs'
 
 const MODULES = [github, jira, linear, none]
 

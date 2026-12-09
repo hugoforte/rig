@@ -23,6 +23,10 @@
 //   fieldMetadata(project, type)                  [{ id, name }] for `--field` by name
 //   projectComponents(project)                    [{ id, name }] the project's components
 //   activeSprintId(boardId)                       the board's active sprint id, or null
+//   status(key)                                   the name of the status the ticket is in
+//   transitions(key)                              [{ id, to }] the transitions Jira offers from
+//                                                there, `to` the status each leads to
+//   transition(key, id)                           takes one of them
 // Every call but version() throws JiraError when twg is missing or the call fails.
 import { spawnSync } from 'node:child_process'
 import { TrackerError } from './errors.mjs'
@@ -144,13 +148,46 @@ export function twgViaCli ({ exec = spawnTwg } = {}) {
       if (data?.activeSprints && (!data.sprint || data.activeSprints.total === 0)) return null
       fail(`could not read the active sprint from twg's JSON:\n${out}`)
     },
+    // `get --fields status` answers the status under the workitem itself, as summary is
+    // (`data[0].status.name`, read from twg 1.4.7).
+    status (key) {
+      const out = must(['jira', 'workitem', 'get', key, ...JSON_OUT, '--fields', 'status'])
+      const body = parseJson(out, 'twg jira workitem get')
+      const item = Array.isArray(body.data) ? body.data[0] : body.data
+      const name = (item?.status ?? item?.fields?.status)?.name
+      if (typeof name !== 'string') fail(`could not read ${key}'s status from twg's JSON:\n${out}`)
+      return name
+    },
+    // `transitions query` answers `data.transitions` as [{ id, name, toName }], `toName` the
+    // status a transition leads to (read from twg 1.4.7).
+    transitions (key) {
+      const out = must(['jira', 'workitem', 'transitions', 'query', '--id', key, ...JSON_OUT])
+      const list = parseJson(out, 'twg jira workitem transitions query')?.data?.transitions
+      if (!Array.isArray(list)) fail(`could not read ${key}'s transitions from twg's JSON:\n${out}`)
+      return list.map(t => ({ id: String(t.id), to: t.toName ?? t.to?.name ?? t.name }))
+    },
+    // By id, which twg takes as `--transition-id`; its answer is not read, since exiting 0 is
+    // the move made.
+    transition (key, id) {
+      must(['jira', 'workitem', 'transition', '--id', key, '--transition-id', String(id), ...JSON_OUT])
+    },
   }
 }
 
+// The workflow the in-memory Jiras follow when a test gives none: each status, and the statuses
+// a transition from it leads to.
+export const FAKE_WORKFLOW = {
+  'To Do': ['In Progress'],
+  'In Progress': ['In Review', 'To Do'],
+  'In Review': ['Done', 'In Progress'],
+  Done: ['To Do'],
+}
+
 // Canned Jira for tests. `state` is mutated in place: { present, version, issues: { KEY: {
-// title, body, comments, assignee, parent, fields } }, fields: { project: { type: [{ id, name,
-// allowedValues }] } }, components: { project: [{ id, name }] },
-// boards: { boardId: activeSprintId | null } }.
+// title, body, comments, assignee, parent, fields, status } }, fields: { project: { type: [{ id,
+// name, allowedValues }] } }, components: { project: [{ id, name }] },
+// boards: { boardId: activeSprintId | null }, workflow: { status: [status it can go to] },
+// failTransitions }. A ticket with no status is in "To Do"; with no workflow, FAKE_WORKFLOW holds.
 export function twgInMemory (state) {
   const guard = () => { if (state.present === false) fail('twg not found on PATH (in-memory Jira)') }
   const issue = key => state.issues[key] || fail(`${key}: no such issue (in-memory Jira)`)
@@ -187,6 +224,22 @@ export function twgInMemory (state) {
     activeSprintId (boardId) {
       guard()
       return state.boards?.[boardId] ?? null
+    },
+    status (key) {
+      guard()
+      return issue(key).status ?? 'To Do'
+    },
+    transitions (key) {
+      guard()
+      const from = issue(key).status ?? 'To Do'
+      return ((state.workflow ?? FAKE_WORKFLOW)[from] || []).map(to => ({ id: `to ${to}`, to }))
+    },
+    transition (key, id) {
+      guard()
+      const from = issue(key).status ?? 'To Do'
+      const to = ((state.workflow ?? FAKE_WORKFLOW)[from] || []).find(s => `to ${s}` === id)
+      if (!to || state.failTransitions) fail(`${key}: transition "${id}" is not valid from "${from}" (in-memory Jira)`)
+      issue(key).status = to
     },
   }
 }

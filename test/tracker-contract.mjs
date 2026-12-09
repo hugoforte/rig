@@ -8,12 +8,17 @@
 //   config               a `tracker.<org>` entry it can create in, with `org` set
 //   flagArg, flagVia     the argument and `+via` `rig init --tracker org=<kind>[+via]:<arg>`
 //                        would give it (`flagVia` optional)
-//   seed({ title, body })   puts a ticket in the tracker and answers its key
-//   read(key)            { title, body, comments, closed } of a ticket, as the tracker holds it:
-//                        markdown, or the ADF document a tracker that takes ADF was sent
+//   seed({ title, body, status })   puts a ticket in the tracker, in `status` ("To Do" when not
+//                        given), and answers its key
+//   read(key)            { title, body, comments, closed, status } of a ticket, as the tracker
+//                        holds it: markdown, or the ADF document a tracker that takes ADF was sent
+// A tracker that transitions has the states "To Do", "In Progress", "In Review" and "Done"; one
+// with a transition graph offers To Do > In Progress > In Review > Done, each also back one step,
+// and Done back to To Do (bin/jira.mjs's FAKE_WORKFLOW).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { markdownToAdf } from '../bin/markdown-adf.mjs'
+import { TrackerError } from '../bin/errors.mjs'
 
 // `markdown` as a tracker holding `held` holds it: as it is, or as the ADF it was sent as.
 const asHeld = (held, markdown) => (typeof held === 'string' ? markdown : markdownToAdf(markdown))
@@ -59,6 +64,7 @@ export function trackerContract (name, setup) {
     assert.equal(typeof provider.fetch === 'function', provider.can.fetch, 'fetch is there exactly when can.fetch')
     assert.equal(typeof provider.close === 'function', provider.can.close, 'close is there exactly when can.close')
     assert.equal(typeof provider.comment === 'function', provider.can.comment, 'comment is there exactly when can.comment')
+    assert.equal(typeof provider.transition === 'function', provider.can.transition, 'transition is there exactly when can.transition')
     for (const member of ['create', 'prepareCreate', 'previewCreate']) {
       assert.equal(typeof provider[member] === 'function', provider.can.create, `${member} is there exactly when can.create`)
     }
@@ -135,6 +141,52 @@ export function trackerContract (name, setup) {
     provider.comment(key, body, { org: config.org, config })
     const comments = read(key).comments
     assert.deepEqual(comments, [asHeld(comments[0], body)])
+  })
+
+  test(`${name}: transition moves a ticket to the last state of a path, and says from where`, t => {
+    const { provider, config, seed, read } = setup()
+    if (!provider.can.transition) return t.skip('cannot transition')
+    const key = seed({ title: 'A bug', body: 'b' })
+    const moved = provider.transition(key, ['In Progress', 'In Review'], { org: config.org, config })
+    assert.equal(moved.from, 'To Do')
+    assert.equal(moved.to, 'In Review')
+    assert.equal(moved.hops.at(-1), 'In Review')
+    assert.equal(read(key).status, 'In Review')
+  })
+
+  test(`${name}: transition of a ticket already in the last state moves nothing`, t => {
+    const { provider, config, seed, read } = setup()
+    if (!provider.can.transition) return t.skip('cannot transition')
+    const key = seed({ title: 'A bug', body: 'b', status: 'Done' })
+    assert.deepEqual(provider.transition(key, ['In Review', 'done'], { org: config.org, config }), { from: 'Done', to: 'Done', hops: [] })
+    assert.equal(read(key).status, 'Done')
+  })
+
+  test(`${name}: transition to a state the tracker cannot reach is a tracker failure naming where the ticket is`, t => {
+    const { provider, config, seed, read } = setup()
+    if (!provider.can.transition) return t.skip('cannot transition')
+    const key = seed({ title: 'A bug', body: 'b' })
+    assert.throws(() => provider.transition(key, ['Shipped'], { org: config.org, config }), e => {
+      assert.ok(e instanceof TrackerError, e.message)
+      assert.match(e.message, new RegExp(`${key} is in "To Do"`))
+      assert.match(e.message, /"Shipped"/)
+      return true
+    })
+    assert.equal(read(key).status, 'To Do')
+  })
+
+  test(`${name}: a transitions map is checked, and refused where the tracker cannot transition`, () => {
+    const { provider, config } = setup()
+    const mapped = { ...config, transitions: { started: 'In Progress', landed: ['In Review', 'Done'] } }
+    if (provider.can.transition) {
+      assert.deepEqual(provider.configProblems(mapped, 'acme'), [])
+      assert.match(provider.configProblems({ ...config, transitions: { shipped: 'Done' } }, 'acme')[0], /transitions\.shipped in rig\.json, which is not a moment rig knows: started, prOpened, landed/)
+      assert.match(provider.configProblems({ ...config, transitions: { landed: [] } }, 'acme')[0], /transitions\.landed in rig\.json that is not a state name or a list of them/)
+      assert.match(provider.configProblems({ ...config, transitions: { landed: 7 } }, 'acme')[0], /transitions\.landed/)
+      assert.match(provider.configProblems({ ...config, transitions: 'Done' }, 'acme')[0], /"transitions" in rig\.json that is not an object/)
+    } else {
+      assert.match(provider.configProblems(mapped, 'acme')[0], new RegExp(`tracker for acme is ${provider.label}, and rig moves no ${provider.label} ticket: remove "transitions" from rig\\.json`))
+    }
   })
 
   test(`${name}: close closes the ticket`, t => {

@@ -159,6 +159,18 @@ test('an org shows every act its tracker declares, create options included', () 
   assert.match(only(found, /acme: tracker/).says, /can: fetch, create, comment, fields, parent$/)
 })
 
+test('an org that maps transitions has them said under its tracker, and a map with problems warns instead', () => {
+  const jira = { label: 'Jira', via: 'twg', can: ['fetch', 'create', 'comment', 'transition'], check: null }
+  let found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' }, { ...jira, transitions: 'started -> In Progress, landed -> Done', transitionProblems: [] })))
+  assert.equal(only(found, /acme: transitions/).says, 'acme: transitions started -> In Progress, landed -> Done')
+  assert.equal(problemCount(found), 0)
+  found = doctorFindings(withOrgs(org({ kind: 'github', repo: 'acme/billing' },
+    { label: 'GitHub', via: 'gh', can: ['create', 'comment', 'close'], check: null, transitions: 'landed -> Done', transitionProblems: ['tracker for acme is GitHub, and rig moves no GitHub ticket: remove "transitions" from rig.json'] })))
+  assert.match(only(found, /acme: tracker for acme/).says, /rig moves no GitHub ticket/)
+  assert.equal(matching(found, /acme: transitions/).length, 0)
+  assert.equal(problemCount(found), 1)
+})
+
 test('a tracker tool is only asked about when an org actually tracks in it', () => {
   assert.equal(matching(doctorFindings(snap()), /twg/).length, 0)
   const found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' }, jiraProvider(

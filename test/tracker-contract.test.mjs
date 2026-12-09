@@ -9,8 +9,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackerContract } from './tracker-contract.mjs'
 import { githubViaGh, githubInMemory } from '../bin/github.mjs'
-import { twgViaCli, twgInMemory } from '../bin/jira.mjs'
-import { linearViaApi, linearInMemory } from '../bin/linear.mjs'
+import { twgViaCli, twgInMemory, FAKE_WORKFLOW } from '../bin/jira.mjs'
+import { linearViaApi, linearInMemory, FAKE_STATES } from '../bin/linear.mjs'
 import { make as makeGithub } from '../bin/providers/github.mjs'
 import { make as makeJira } from '../bin/providers/jira.mjs'
 import { jiraViaRest, jiraRestInMemory } from '../bin/jira-rest.mjs'
@@ -92,9 +92,9 @@ trackerContract('jira over twgInMemory', () => {
     provider: makeJira({ adapter: { twg: () => adapter } }),
     config: jiraConfig,
     flagArg: 'PROJ',
-    seed ({ title, body }) {
+    seed ({ title, body, status = 'To Do' }) {
       const key = `PROJ-${Object.keys(state.issues).length + 1}`
-      state.issues[key] = { title, body, comments: [] }
+      state.issues[key] = { title, body, comments: [], status }
       return key
     },
     read: key => ({ ...state.issues[key], closed: false }),
@@ -102,10 +102,15 @@ trackerContract('jira over twgInMemory', () => {
 })
 
 // A twg that keeps workitems, answering in twg 1.3's apiVersion 2 shapes: a create answers
-// `data.issue.key`, and a get an array under `data` with an ADF description.
+// `data.issue.key`, and a get an array under `data` with an ADF description. A status, and the
+// transitions offered from it, answer as twg 1.4.7 does (read from a real twg): `get --fields
+// status` with `data[0].status.name`, and `transitions query` with `data.transitions`
+// [{ id, name, toName }]. What a transition answers was not read (rig moved no real ticket), and
+// rig reads only its exit code.
 trackerContract('jira over twgViaCli with canned twg answers', () => {
   const issues = {}
   const adf = text => ({ type: 'doc', version: 1, content: text.split('\n\n').map(p => ({ type: 'paragraph', content: [{ type: 'text', text: p }] })) })
+  const offered = found => (FAKE_WORKFLOW[found.status] || []).map((to, i) => ({ id: String(11 + i * 10), name: `Move to ${to}`, toName: to, category: 'To Do' }))
   const exec = args => {
     const [area, noun, verb, sub] = args
     if (area === '--version') return answer('1.3.3')
@@ -113,13 +118,27 @@ trackerContract('jira over twgViaCli with canned twg answers', () => {
     if (verb === 'create') {
       const project = arg(args, '--space')
       const key = `${project}-${Object.keys(issues).length + 1}`
-      issues[key] = { title: arg(args, '--summary'), body: arg(args, '--description'), comments: [] }
+      issues[key] = { title: arg(args, '--summary'), body: arg(args, '--description'), comments: [], status: 'To Do' }
       return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.create', data: { issue: { id: '10001', key } } }))
     }
     if (verb === 'get') {
       const found = issues[sub]
       if (!found) return answer({ code: 1, err: 'HTTP 404: Issue does not exist or you do not have permission to see it.' })
+      if (arg(args, '--fields') === 'status') {
+        return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '70001', key: sub, status: { name: found.status, id: '10999', statusCategory: { key: 'new', name: 'To Do' } } }] }))
+      }
       return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ key: sub, summary: found.title, description: adf(found.body) }] }))
+    }
+    if (verb === 'transitions' && sub === 'query') {
+      const found = issues[arg(args, '--id')]
+      return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.transitions', request: { idOrKey: arg(args, '--id') }, data: { transitions: offered(found) } }))
+    }
+    if (verb === 'transition') {
+      const found = issues[arg(args, '--id')]
+      const t = offered(found).find(o => o.id === arg(args, '--transition-id'))
+      if (!t) return answer({ code: 1, err: `Transition ${arg(args, '--transition-id')} is not valid for this issue.` })
+      found.status = t.toName
+      return answer(JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.transition', data: {} }))
     }
     if (verb === 'comment' && sub === 'create') {
       const found = issues[arg(args, '--issue-id')]
@@ -134,9 +153,9 @@ trackerContract('jira over twgViaCli with canned twg answers', () => {
     provider: makeJira({ adapter: { twg: () => adapter } }),
     config: jiraConfig,
     flagArg: 'PROJ',
-    seed ({ title, body }) {
+    seed ({ title, body, status = 'To Do' }) {
       const key = `PROJ-${Object.keys(issues).length + 1}`
-      issues[key] = { title, body, comments: [] }
+      issues[key] = { title, body, comments: [], status }
       return key
     },
     read: key => ({ ...issues[key], closed: false }),
@@ -153,9 +172,9 @@ trackerContract('jira over jiraRestInMemory', () => {
     config: jiraRestConfig,
     flagArg: 'PROJ@acme.atlassian.net',
     flagVia: 'rest',
-    seed ({ title, body }) {
+    seed ({ title, body, status = 'To Do' }) {
       const key = `PROJ-${Object.keys(state.issues).length + 1}`
-      state.issues[key] = { title, body, comments: [] }
+      state.issues[key] = { title, body, comments: [], status }
       return key
     },
     read: key => ({ ...state.issues[key], closed: false }),
@@ -173,9 +192,9 @@ trackerContract('jira over jiraViaRest with a canned Jira Cloud site', () => {
     config: jiraRestConfig,
     flagArg: 'PROJ@acme.atlassian.net',
     flagVia: 'rest',
-    seed ({ title, body }) {
+    seed ({ title, body, status = 'To Do' }) {
       const key = `PROJ-${Object.keys(issues).length + 1}`
-      issues[key] = { title, body: markdownToAdf(body), comments: [] }
+      issues[key] = { title, body: markdownToAdf(body), comments: [], status }
       return key
     },
     read: key => ({ ...issues[key], closed: false }),
@@ -193,12 +212,12 @@ trackerContract('linear over linearInMemory', () => {
     provider: makeLinear({ adapter: () => adapter }),
     config: linearConfig,
     flagArg: 'ABC',
-    seed ({ title, body }) {
+    seed ({ title, body, status = 'To Do' }) {
       const key = `ABC-${Object.keys(state.issues).length + 1}`
-      state.issues[key] = { title, body, comments: [] }
+      state.issues[key] = { title, body, comments: [], state: status }
       return key
     },
-    read: key => ({ ...state.issues[key], closed: false }),
+    read: key => ({ ...state.issues[key], status: state.issues[key].state, closed: false }),
   }
 })
 
@@ -221,9 +240,19 @@ trackerContract('linear over linearViaApi with a canned GraphQL server', () => {
       found.comments.push(variables.input.body)
       return data({ commentCreate: { success: true } })
     }
+    if (/issueUpdate/.test(query)) {
+      const found = byId(variables.id)
+      const target = FAKE_STATES.find(s => `state-${s}-uuid` === variables.input.stateId)
+      if (!found || !target) return data({ issueUpdate: { success: false } })
+      found.state = target
+      return data({ issueUpdate: { success: true } })
+    }
     if (/issue\(id/.test(query)) {
       const found = issues[variables.id]
       if (!found) return { status: 200, text: JSON.stringify({ errors: [{ message: 'Entity not found: Issue' }] }) }
+      if (/team \{ states/.test(query)) {
+        return data({ issue: { id: found.id, state: { name: found.state }, team: { states: { nodes: FAKE_STATES.map(s => ({ id: `state-${s}-uuid`, name: s })) } } } })
+      }
       return data({ issue: { id: found.id, identifier: variables.id, title: found.title, description: found.body } })
     }
     return { status: 400, text: JSON.stringify({ errors: [{ message: `unexpected query ${query}` }] }) }
@@ -233,12 +262,12 @@ trackerContract('linear over linearViaApi with a canned GraphQL server', () => {
     provider: makeLinear({ adapter: () => adapter }),
     config: linearConfig,
     flagArg: 'ABC',
-    seed ({ title, body }) {
+    seed ({ title, body, status = 'To Do' }) {
       const key = `ABC-${Object.keys(issues).length + 1}`
-      issues[key] = { id: `${key}-uuid`, title, body, comments: [] }
+      issues[key] = { id: `${key}-uuid`, title, body, comments: [], state: status }
       return key
     },
-    read: key => { const { title, body, comments } = issues[key]; return { title, body, comments, closed: false } },
+    read: key => { const { title, body, comments, state } = issues[key]; return { title, body, comments, closed: false, status: state } },
   }
 })
 

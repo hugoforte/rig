@@ -1,12 +1,17 @@
 // Linear as a tracker, over bin/linear.mjs's GraphQL adapter. An `ABC-123` key is placed by the
 // org whose `team` claims its prefix; `team` is optional for comments and reads, and needed to
-// create. rig comments on a Linear issue but never moves it. A created issue carries the whole
-// brief and always links the context doc, as a Jira ticket does: a Linear workspace's readers
-// may have no access to the data root either.
+// create. rig comments on a Linear issue, and moves it only where the org maps rig's moments to
+// its team's states in `transitions` (ADR 0007): Linear has no transition graph, so the issue is
+// put in the path's last state directly. A created issue carries the whole brief and always links
+// the context doc, as a Jira ticket does: a Linear workspace's readers may have no access to the
+// data root either.
 import { RigError, TrackerError } from '../errors.mjs'
 import { isProjectKey } from './keys.mjs'
+import { transitionProblems } from './transitions.mjs'
 
 export const kind = 'linear'
+
+const same = (a, b) => a.toLowerCase() === b.toLowerCase()
 
 // `adapter` is a getter, so the API key is only read for a ticket some command actually reads or writes.
 export function make ({ adapter } = {}) {
@@ -20,16 +25,21 @@ export function make ({ adapter } = {}) {
   return {
     kind,
     label: 'Linear',
-    can: { fetch: true, create: true, comment: true, close: false, transition: false, fields: false, parent: false },
-    footer: 'rig does not move Linear issues: move this one yourself.',
+    can: { fetch: true, create: true, comment: true, close: false, transition: true, fields: false, parent: false },
+    // Said where rig moves the issue nowhere at the close: an org that maps no `landed`.
+    footer: 'rig does not move this issue: move it yourself.',
     flagUsage: 'org=linear[:TEAM]',
     parseFlag (org, arg) {
       if (arg !== undefined && !/^[A-Z][A-Z0-9]+$/.test(arg)) throw new RigError(`--tracker: ${org}=linear takes :TEAMKEY (upper case, as in issue keys)`)
       return { kind, ...(arg ? { team: arg } : {}) }
     },
-    configProblems: (config, org, { create = false } = {}) => (create && !config.team
-      ? [`tracker for ${org} is Linear but has no "team" in rig.json: the team's key, the prefix of its issue keys (ABC in ABC-123)`]
-      : []),
+    configProblems (config, org, { create = false } = {}) {
+      const moves = transitionProblems(config, org, { can: true, label: 'Linear' })
+      if (moves.length) return moves
+      return create && !config.team
+        ? [`tracker for ${org} is Linear but has no "team" in rig.json: the team's key, the prefix of its issue keys (ABC in ABC-123)`]
+        : []
+    },
     claims: config => config.team || null,
     owns: isProjectKey,
     placeOf: () => null,
@@ -51,6 +61,18 @@ export function make ({ adapter } = {}) {
     create: input => prepareCreate(input).send(),
     fetch: key => adapter().getIssue(key),
     comment: (key, body) => adapter().commentIssue(key, body),
+    // To the path's last state, by name among the team's states; the hops before it are for
+    // trackers with a transition graph, which Linear has not.
+    transition (key, path) {
+      const a = adapter()
+      const { state, states } = a.workflow(key)
+      const last = path.at(-1)
+      if (same(state, last)) return { from: state, to: state, hops: [] }
+      const target = states.find(s => same(s.name, last))
+      if (!target) throw new TrackerError(`${key} is in "${state}", and its team has no state "${last}" (it has ${states.map(s => `"${s.name}"`).join(', ') || 'none'})`)
+      a.setState(key, target.id)
+      return { from: state, to: target.name, hops: [target.name] }
+    },
     via: () => 'the Linear API',
     check: () => (checked ??= checkKey(adapter)),
   }

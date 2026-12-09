@@ -4,8 +4,10 @@
 // captured from a live site (DESIGN.md decision 241 says a live check is pending).
 //
 // `world` seeds it: { issueTypes: [{ id, name }], fields: { typeId: [createmeta field] },
-// components: [{ id, name }], sprints: { boardId: [{ id, state }] }, accountId }.
-// Every request is recorded in `calls` as { method, path, body, auth }.
+// components: [{ id, name }], sprints: { boardId: [{ id, state }] }, accountId, workflow }.
+// Every request is recorded in `calls` as { method, path, body, auth }. An issue's `status` is
+// the name of its status, "To Do" when unset.
+import { FAKE_WORKFLOW } from '../bin/jira.mjs'
 
 const json = (status, body) => ({ status, text: body === undefined ? '' : JSON.stringify(body) })
 const notFound = () => json(404, { errorMessages: ['Issue does not exist or you do not have permission to see it.'], errors: {} })
@@ -34,7 +36,21 @@ export function cannedJiraSite (world = {}) {
     if ((m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(path)) && req.method === 'GET') {
       const found = issues[m[1]]
       if (!found) return notFound()
-      return json(200, { id: '10000', key: m[1], fields: { summary: found.title, description: found.body } })
+      const status = { self: `${url.origin}/rest/api/3/status/10000`, name: found.status ?? 'To Do', id: '10000', statusCategory: { key: 'new', name: 'To Do' } }
+      return json(200, { id: '10000', key: m[1], fields: { summary: found.title, description: found.body, status } })
+    }
+    // The transitions offered from a ticket's status, by the workflow `world.workflow` (else
+    // bin/jira.mjs's FAKE_WORKFLOW), each { id, name, to: { name } }; a POST takes one by id.
+    if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/transitions$/.exec(path))) {
+      const found = issues[m[1]]
+      if (!found) return notFound()
+      const offered = ((world.workflow ?? FAKE_WORKFLOW)[found.status ?? 'To Do'] || [])
+        .map((to, i) => ({ id: String(21 + i * 10), name: `Move to ${to}`, to: { name: to, id: String(10000 + i) }, hasScreen: false }))
+      if (req.method === 'GET') return json(200, { expand: 'transitions', transitions: offered })
+      const t = offered.find(o => o.id === req.body?.transition?.id)
+      if (!t) return json(400, { errorMessages: [`Transition id '${req.body?.transition?.id}' is not valid for this issue.`], errors: {} })
+      found.status = t.to.name
+      return json(204)
     }
     if ((m = /^\/rest\/api\/3\/issue\/createmeta\/([^/]+)\/issuetypes$/.exec(path))) {
       const types = world.issueTypes || [{ id: '10001', name: 'Story' }]

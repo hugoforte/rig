@@ -220,7 +220,7 @@ test('a ticket the work and a stage both hold is told once, and a Jira one is to
 
   assert.equal(withTracker({ kind: 'jira', project: 'PROJ' }, () => rig(['reopen', 'told'])).code, 0)
   const jira = jiraIssue('PROJ-7').comments.at(-1)
-  assert.deepEqual([issueNumbered(14).comments.length - before, /move this one yourself/.test(jira)], [1, true])
+  assert.deepEqual([issueNumbered(14).comments.length - before, /move it yourself/.test(jira)], [1, true])
 })
 
 // ------------------------------------------------- a work with nothing attached

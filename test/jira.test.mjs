@@ -36,6 +36,30 @@ test('twg adapter: a twg --version that exits non-zero is a failure, said by its
   assert.deepEqual(canned(() => ({ code: 0, err: 'twg 1.3.4\n' })).twg.version(), { text: '1.3.4', parts: [1, 3, 4] }, 'a version printed on stderr is read too')
 })
 
+// Cut down from twg 1.4.7's answers to `get --fields status` and `transitions query`, keys, ids
+// and names replaced. What `transition` answers was not read: no real ticket was moved.
+test('twg adapter: status and transitions read twg 1.4.7 answers, and a transition is made by id', () => {
+  const { calls, twg } = canned(args => {
+    if (args[2] === 'get') return JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '70001', key: 'PROJ-7', status: { name: 'DRAFT', id: '10999', statusCategory: { key: 'new', name: 'To Do' } }, url: 'https://acme.atlassian.net/browse/PROJ-7' }] })
+    if (args[2] === 'transitions') {
+      return JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.transitions', request: { idOrKey: 'PROJ-7' }, data: { transitions: [
+        { id: '41', name: 'Blocked', toName: 'Blocked', category: 'To Do' },
+        { id: '241', name: 'transition to', toName: 'To Do', category: 'To Do' },
+      ] } })
+    }
+    return '{}'
+  })
+  assert.equal(twg.status('PROJ-7'), 'DRAFT')
+  assert.deepEqual(twg.transitions('PROJ-7'), [{ id: '41', to: 'Blocked' }, { id: '241', to: 'To Do' }])
+  twg.transition('PROJ-7', '241')
+  assert.deepEqual(calls, [
+    ['jira', 'workitem', 'get', 'PROJ-7', '-o', 'json', '--output-summary', 'none', '--fields', 'status'],
+    ['jira', 'workitem', 'transitions', 'query', '--id', 'PROJ-7', '-o', 'json', '--output-summary', 'none'],
+    ['jira', 'workitem', 'transition', '--id', 'PROJ-7', '--transition-id', '241', '-o', 'json', '--output-summary', 'none'],
+  ])
+  assert.throws(() => canned(() => '{"data":{}}').twg.transitions('PROJ-7'), /could not read PROJ-7's transitions from twg's JSON/)
+})
+
 test('twg adapter: getIssue reads summary and description from the issue fields', () => {
   const { calls, twg } = canned(() => JSON.stringify({ data: { key: 'KTLO-42', fields: { summary: 'A bug', description: 'Steps to reproduce' } } }))
   assert.deepEqual(twg.getIssue('KTLO-42'), { title: 'A bug', body: 'Steps to reproduce' })

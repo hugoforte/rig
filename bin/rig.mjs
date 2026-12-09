@@ -12,7 +12,7 @@ import { linearViaApi, linearInMemory, linearApiKey, linearKeyFile, postViaNode 
 import { jiraViaRest, jiraRestInMemory, jiraCredentials } from './jira-rest.mjs'
 import { keyFilePath, requestViaNode } from './http.mjs'
 import { trackerOfKey, untrackedKeys, isProjectKey, isGithubKey } from './trackers.mjs'
-import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag } from './providers/index.mjs'
+import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag, transitionPath, describeTransitions, transitionProblems } from './providers/index.mjs'
 import { worktrees, remotesOnGitHub, remotesInDirectory } from './worktrees.mjs'
 import { checkouts, unreadable, REAL_MACHINE, LOCK_STALE_MS } from './checkouts.mjs'
 import { NO_PROMPT_ENV, signIn } from './remote-env.mjs'
@@ -1623,6 +1623,9 @@ function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields = [],
   }
   if (dryRun) {
     for (const line of tracker.previewCreate(input)) say(line)
+    // configProblems has refused a map it cannot read, so the path is one the real run walks.
+    const started = tracker.can.transition ? transitionPath(t, 'started') : null
+    if (started) say(`would move it to ${started.at(-1)}, as transitions.started in rig.json maps`)
     return null
   }
   const { doing, send } = tracker.prepareCreate(input)
@@ -1693,17 +1696,21 @@ const notOnShared = (key, { ids, unknown }) => ids.length
   ? { key, skip: `not commenting on ${key}: ${stillCarry(ids)}`, warn: false }
   : { key, skip: `not commenting on ${key}: ${mayCarry(unknown)}`, warn: true }
 
-// Makes the writes `ticketWrites` worked out, in order, and says each.
+// Makes the writes `ticketWrites` worked out, in order, and says each. A ticket's move, where its
+// org maps `landed`, follows its comment, and is made whether or not the comment went.
 function writeTickets (writes) {
   for (const w of writes) {
     if (w.skip) { (w.warn ? warn : step)(w.skip); continue }
     const notCommented = trackerFailure(() => w.tracker.comment(w.key, w.body, w.route))
-    if (notCommented) { warn(`${w.key}: could not comment (${notCommented})`); continue }
     const said = () => (w.saidWarn ? warn : step)(w.said)
-    if (!w.close) { said(); continue }
-    const notClosed = trackerFailure(() => w.tracker.close(w.key))
-    if (notClosed) warn(`${w.key}: commented, but could not close (${notClosed})`)
-    else said()
+    if (notCommented) warn(`${w.key}: could not comment (${notCommented})`)
+    else if (!w.close) said()
+    else {
+      const notClosed = trackerFailure(() => w.tracker.close(w.key))
+      if (notClosed) warn(`${w.key}: commented, but could not close (${notClosed})`)
+      else said()
+    }
+    if (w.move) moveTickets([w.move])
   }
 }
 
@@ -1715,7 +1722,60 @@ function sayTicketWrites (writes) {
     say(`  comment on ${w.key}:`)
     say(w.body.split('\n').map(l => (l ? `    ${l}` : '')).join('\n'))
     if (w.close) say(`  close ${w.key}`)
+    if (w.move) sayMoves([w.move])
   }
+}
+
+// ------------------------------------------------ ticket transitions (ADR 0007)
+
+// The move `moment` asks of one routed ticket: none where its org maps nothing for the moment or
+// its tracker moves nothing, `{ key, route, tracker, path }` to move it along `path`, and
+// `{ key, skip, warn }` where it is not moved and `skip` says why: a map rig cannot read, or
+// another open work that carries the ticket, or may (`carriers`, decision 234's rule).
+function plannedMove (key, route, tracker, moment, carriers) {
+  if (!route.config || !tracker?.can.transition) return null
+  const [problem] = transitionProblems(route.config, route.org, { can: true, label: tracker.label })
+  if (problem) return { key, skip: `not moving ${key}: ${problem}`, warn: true }
+  const path = transitionPath(route.config, moment)
+  if (!path) return null
+  const found = carriers(key)
+  if (keptOpen(found)) {
+    return found.ids.length ? { key, skip: `not moving ${key}: ${stillCarry(found.ids)}`, warn: false }
+      : { key, skip: `not moving ${key}: ${mayCarry(found.unknown)}`, warn: true }
+  }
+  return { key, route, tracker, path }
+}
+
+// The moves `moment` asks of a work's tickets (`keys`, the work's own by default).
+function plannedMoves (cfg, work, moment, keys = work.tickets || []) {
+  let carriers = null
+  const lookup = key => (carriers ??= carriedElsewhere(cfg, work, {
+    onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's tickets is unknown, and those are not moved: ${records.join(', ')}`),
+  }))(key)
+  return keys.flatMap(key => {
+    const route = routeTicket(cfg, work, key)
+    if (untoldBecause(key, route)) return []
+    const move = plannedMove(key, route, trackerProviders()[route.kind], moment, lookup)
+    return move ? [move] : []
+  })
+}
+
+// Makes each move and says what moved. A tracker failure is a warning: a move is a write-back,
+// never a reason for the command to stop.
+function moveTickets (moves) {
+  for (const m of moves) {
+    if (m.skip) { (m.warn ? warn : step)(m.skip); continue }
+    let moved = null
+    const failed = trackerFailure(() => { moved = m.tracker.transition(m.key, m.path, m.route) })
+    if (failed) warn(`${m.key}: could not move to ${m.path.at(-1)} (${failed})`)
+    else if (!moved.hops.length) step(`${m.key} is already in ${moved.to}`)
+    else step(`moved ${m.key}: ${[moved.from, ...moved.hops].join(' -> ')}`)
+  }
+}
+
+// The moves, as a dry run says them.
+function sayMoves (moves) {
+  for (const m of moves) say(`  ${m.skip || `move ${m.key} to ${m.path.at(-1)}`}`)
 }
 
 // On close, every ticket gets a comment with the PR links, in the tracker its org keeps
@@ -1803,7 +1863,10 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
   for (const { key, route, tracker } of told.filter(t => !t.tracker.can.close)) {
     const found = abandoned ? carriers(key) : null
     if (found && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    writes.push({ key, route, tracker, body: projectBody(tracker.footer), close: false, said: `commented on ${key}` })
+    // Moved where the org maps `landed` and the work did land; the footer that says to move it
+    // by hand is then left off.
+    const move = !abandoned && merged ? plannedMove(key, route, tracker, 'landed', carriers) : null
+    writes.push({ key, route, tracker, body: projectBody(move?.path ? '' : tracker.footer).trimEnd(), close: false, said: `commented on ${key}`, ...(move ? { move } : {}) })
   }
 
   return [...writes, ...stageWrites(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs }, carriers })]
@@ -1868,7 +1931,10 @@ function stageWrites (cfg, work, stages, { abandoned, landing = null, carriers }
     const found = abandoned || (closes && tracker.can.close) ? carriers(key) : null
     if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
     if (!tracker.can.close) {
-      writes.push({ key, route, tracker, body: `${body(true)}\n\n${tracker.footer}`, close: false, said: `commented on ${key} (stage ${names})` })
+      // A work's ticket a slice also holds lands with the work, and moves as `ticketWrites` would
+      // have moved it.
+      const move = closes && asWork ? plannedMove(key, route, tracker, 'landed', carriers) : null
+      writes.push({ key, route, tracker, body: move?.path ? body(true) : `${body(true)}\n\n${tracker.footer}`, close: false, said: `commented on ${key} (stage ${names})`, ...(move ? { move } : {}) })
       continue
     }
     const kept = closes && keptOpen(found) ? found : null
@@ -2668,6 +2734,8 @@ cmds.new = ({ flags, positional }) => {
       saveWork(cfg, work)
     }
   }
+  // The ticket is bound, so the work has started on it, where the org maps `started`.
+  moveTickets(plannedMoves(cfg, work, 'started'))
 
   ok(`created work ${C.bold(id)}`)
   say(`  record   ${recordFile(id)}`)
@@ -4690,6 +4758,7 @@ cmds.pr = ({ flags }) => {
   if (unknown.length) return warn(`GitHub would not say what became of ${unknown.join(', ')} — not opening a PR`)
 
   const checked = checkedRepos(work)
+  let opened = 0
   for (const entry of work.repos) {
     const state = repoState(cfg, entry, work.branch)
     // Said beside the PR rather than instead of it: the PR is opened from the remote's work
@@ -4733,7 +4802,10 @@ cmds.pr = ({ flags }) => {
     sayTicketsLeftOff(spec, tickets)
     ok(`${entry.repo}: PR #${made.number} → ${base}  ${C.dim(made.url)}`)
     sayRelease([])
+    opened++
   }
+  // Only a run that opened a PR: a PR already open was moved for when it opened.
+  if (opened) moveTickets(plannedMoves(cfg, work, 'prOpened'))
 }
 
 // A repo's reading-page threshold. `problems` are for whoever is printing to say.
@@ -7301,7 +7373,14 @@ function doctorRoot (name, loc, hasGit) {
 function doctorTracker (tracker, org) {
   const p = holdsTickets(tracker) && Object.hasOwn(trackerProviders(), tracker.kind) ? trackerProviders()[tracker.kind] : null
   if (!p) return null
-  return { label: p.label, via: p.via ? p.via(tracker) : null, can: Object.keys(p.can).filter(c => p.can[c]), check: p.check ? p.check(tracker, org) : null }
+  return {
+    label: p.label,
+    via: p.via ? p.via(tracker) : null,
+    can: Object.keys(p.can).filter(c => p.can[c]),
+    check: p.check ? p.check(tracker, org) : null,
+    transitions: describeTransitions(tracker),
+    transitionProblems: transitionProblems(tracker, org, { can: p.can.transition, label: p.label }),
+  }
 }
 
 

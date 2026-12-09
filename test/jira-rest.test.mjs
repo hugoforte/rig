@@ -108,6 +108,22 @@ test('jiraViaRest: a --field value reaches Jira as JSON when it reads as JSON, a
     { customfield_10020: 42, customfield_10016: 3, customfield_10040: 'Core' })
 })
 
+test('jiraViaRest: status and transitions are read, and a transition is posted by id', () => {
+  const { jira, issues, calls } = rest()
+  issues['PROJ-1'] = { title: 't', body: null, comments: [], status: 'To Do' }
+  assert.equal(jira.status('PROJ-1'), 'To Do')
+  const offered = jira.transitions('PROJ-1')
+  assert.deepEqual(offered, [{ id: '21', to: 'In Progress' }])
+  jira.transition('PROJ-1', offered[0].id)
+  assert.equal(issues['PROJ-1'].status, 'In Progress')
+  assert.deepEqual(calls.map(c => `${c.method} ${c.path}${c.query}`), [
+    'GET /rest/api/3/issue/PROJ-1?fields=status',
+    'GET /rest/api/3/issue/PROJ-1/transitions',
+    'POST /rest/api/3/issue/PROJ-1/transitions',
+  ])
+  assert.deepEqual(calls[2].body, { transition: { id: '21' } })
+})
+
 test('jiraViaRest: field metadata follows its pages', () => {
   const pages = []
   const request = req => {

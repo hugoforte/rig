@@ -737,14 +737,15 @@ test('a fetch that fails (remote unreachable) says so, rather than calling it a 
   }
 })
 
-test('close comments on a Jira ticket and never transitions it', () => {
+test('close comments on a Jira ticket and does not move it when the org maps no transitions', () => {
   const r = rig(['close', '--work', 't5'])
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /commented on PROJ-1/)
   const issue = twg().issues['PROJ-1']
   assert.equal(issue.comments.length, 1)
   assert.match(issue.comments[0], /No repos were attached/)
-  assert.match(issue.comments[0], /rig does not transition Jira tickets/)
+  assert.match(issue.comments[0], /rig does not move this ticket: move it yourself\./)
+  assert.equal(issue.status, undefined, 'never moved')
 })
 
 test('an old-shaped record (jiraKeys, stored path) is read and migrated on save', () => {

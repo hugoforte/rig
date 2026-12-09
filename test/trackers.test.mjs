@@ -203,7 +203,7 @@ test('an org tracking in Linear is told on close, through Linear, whatever the k
   const [comment, ...more] = linear().issues['XYZ-7'].comments
   assert.equal(more.length, 0)
   assert.match(comment, /`rig close` ran\./)
-  assert.match(comment, /rig does not move Linear issues: move this one yourself\./)
+  assert.match(comment, /rig does not move this issue: move it yourself\./)
 })
 
 test('rig new --key fetches the brief from the org\'s Linear team', () => {
@@ -248,7 +248,7 @@ test('doctor names a missing Linear API key when an org tracks in Linear', () =>
   setLinear({ ...state, present: false })
   const r = install.rig(['doctor'])
   setLinear(state)
-  assert.match(r.out, /acme: tracker Linear ABC via the Linear API, can: fetch, create, comment\n/)
+  assert.match(r.out, /acme: tracker Linear ABC via the Linear API, can: fetch, create, comment, transition\n/)
   assert.match(r.out, /! acme: no Linear API key: set LINEAR_API_KEY, or name a dotenv file holding LINEAR_API_KEY=… in rig\.local\.json's linear\.keyFile \(a secrets tool on this machine may place that file for you\)/)
   assert.doesNotMatch(r.out, /twg/, 'no org tracks in Jira, so twg is not asked about')
   assert.doesNotMatch(r.out, /tracker is none/, 'an org with a tracker is not told to set one')
@@ -377,7 +377,7 @@ test('doctor still reports on a machine with two data roots and none current, on
 test('doctor says twg is missing when an org tracks in Jira, and how to fix it', () => {
   setTracker({ kind: 'jira', project: 'ABC' })
   const r = install.rig(['doctor'])
-  assert.match(r.out, /acme: tracker Jira ABC via twg, can: fetch, create, comment, fields, parent\n/)
+  assert.match(r.out, /acme: tracker Jira ABC via twg, can: fetch, create, comment, transition, fields, parent\n/)
   assert.match(r.out, /! acme: twg not found on PATH: install twg: Jira ticket creation, fetch and write-back need it/)
 })
 
@@ -463,7 +463,7 @@ test('doctor finds the Jira API token placed through jira.keyFile, and never pri
   fs.writeFileSync(machineFile, JSON.stringify({ ...local, jira: { keyFile } }, null, 2))
   try {
     const r = install.rig(['doctor'], { env: { ...install.env, JIRA_EMAIL: '', JIRA_API_TOKEN: '' } })
-    assert.match(r.out, /· acme: tracker Jira ABC via the Jira REST API, can: fetch, create, comment, fields, parent\n/)
+    assert.match(r.out, /· acme: tracker Jira ABC via the Jira REST API, can: fetch, create, comment, transition, fields, parent\n/)
     assert.match(r.out, /✓ acme: Jira API token placed, for acme\.atlassian\.net/)
     assert.doesNotMatch(r.out + (r.err || ''), new RegExp(REST_TOKEN))
     assert.doesNotMatch(r.out, /twg/)

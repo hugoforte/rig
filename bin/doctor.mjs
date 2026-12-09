@@ -73,6 +73,10 @@ function trackerFindings (o, counted) {
   }
   const place = [t.repo, t.project, t.team].filter(Boolean).join(' ')
   const out = [note(`${o.org}: tracker ${p.label}${place ? ` ${place}` : ''}${p.via ? ` via ${p.via}` : ''}, can: ${p.can.join(', ') || 'nothing'}`)]
+  // What the org maps rig's moments to (ADR 0007), and what is wrong with that map: a ticket of
+  // the org is not moved until it is fixed.
+  if (p.transitions && !p.transitionProblems?.length) out.push(note(`${o.org}: transitions ${p.transitions}`))
+  for (const problem of p.transitionProblems || []) out.push(warn(`${o.org}: ${problem}`))
   const c = p.check
   if (!c || c.tool === HOST_TOOL) return out
   if (c.ok) out.push(ok(`${o.org}: ${c.line}`))
@@ -234,10 +238,12 @@ function rootFindings (root, counted = new Set()) {
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
 //                     `orgs` is [{ org, identity: { email, source }, tracker, provider,
 //                     untracked, unknownKind }]: `unknownKind` the kind rig.json names when
-//                     no provider has it, else null; `provider` { label, via, can, check } for a tracker rig
+//                     no provider has it, else null; `provider` { label, via, can, check,
+//                     transitions, transitionProblems } for a tracker rig
 //                     knows, `can` the names of what it can do and `check` its provider's
 //                     { ok, line, fix } or null, asked once per kind however many orgs share
-//                     it; `untracked` { count, example } for an org with no tracker, the works
+//                     it, `transitions` the org's map as a line or null, and
+//                     `transitionProblems` what is wrong with it, as sentences; `untracked` { count, example } for an org with no tracker, the works
 //                     open or closed in the last 30 days that carry a PREFIX-n key nothing in
 //                     rig.json holds; and
 //                     `catalogueFreshness` is [{ repo, writtenAt, commits }] — one per

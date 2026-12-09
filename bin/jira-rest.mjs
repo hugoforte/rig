@@ -24,6 +24,9 @@
 //   fieldMetadata(project, type)                 [{ id, name, allowedValues }], system fields too
 //   projectComponents(project)                   [{ id, name }]
 //   activeSprintId(boardId)                      the board's active sprint id, or null
+//   status(key)                                  the name of the status the ticket is in
+//   transitions(key)                             [{ id, to }] the transitions Jira offers from there
+//   transition(key, id)                          takes one of them
 // Descriptions and comments are given as markdown, as to twg, and sent as ADF
 // (bin/markdown-adf.mjs). Every call but placed() throws JiraError when there are no credentials
 // or the call fails.
@@ -182,6 +185,18 @@ export function jiraViaRest ({ request, site, credentials, sites = () => [] }) {
       const page = get(`/rest/agile/1.0/board/${enc(String(boardId))}/sprint?state=active`)
       if (!Array.isArray(page?.values)) fail(`could not read the sprints of board ${boardId} from Jira's answer`)
       return page.values.find(s => s.state === 'active')?.id ?? null
+    },
+    status (key) {
+      const name = get(`/rest/api/3/issue/${enc(key)}?fields=status`)?.fields?.status?.name
+      return typeof name === 'string' ? name : fail(`could not read ${key}'s status from Jira's answer`)
+    },
+    transitions (key) {
+      const list = get(`/rest/api/3/issue/${enc(key)}/transitions`)?.transitions
+      if (!Array.isArray(list)) fail(`could not read ${key}'s transitions from Jira's answer`)
+      return list.map(t => ({ id: String(t.id), to: t.to?.name ?? t.name }))
+    },
+    transition (key, id) {
+      call('POST', `/rest/api/3/issue/${enc(key)}/transitions`, { transition: { id: String(id) } })
     },
   }
 }
