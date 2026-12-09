@@ -81,6 +81,16 @@ test('walkTransitions: a ticket someone else moves during the walk stops it, not
   assert.deepEqual(t.moves, ['id-In Progress', 'automation'])
 })
 
+test('walkTransitions: a ticket moved before the first hop\'s offered transitions answer is not moved back by them', () => {
+  // Done -> In Progress is offered, so the stale first read would take the ticket back.
+  const t = ticket('To Do', { ...HOP_WORKFLOW, Done: ['In Progress'] })
+  let first = true
+  const io = { ...t.io, offered: () => { if (first) { first = false; t.io.move({ id: 'automation', to: 'Done' }) } return t.io.offered() } }
+  assert.deepEqual(walkTransitions('PROJ-1', { transitions: { started: ['To Do', 'In Progress'] } }, 'started', io),
+    { from: 'To Do', to: 'Done', hops: [], stays: 'PROJ-1 went to Done while rig moved it, after To Do, so rig stopped there' })
+  assert.deepEqual(t.moves, ['automation'])
+})
+
 test('walkTransitions: rig moves forward only, so a ticket a later moment maps is past and stays', () => {
   const review = ticket('In Review', HOP_WORKFLOW)
   assert.deepEqual(walkTransitions('PROJ-1', MAP, 'started', review.io),

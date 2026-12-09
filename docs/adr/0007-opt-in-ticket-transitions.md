@@ -53,8 +53,8 @@ not moved`): a person or the tracker's automation took it there. So is a ticket 
 path names, unless that state is a starting one (Jira's "new" category; Linear's triage, backlog
 or unstarted types), which walks the whole path. In Jira, from a state on the path, each step is
 to the next named state, which the tracker must offer: rig never jumps past a state the org
-named. Each step after the first reads the status again, and a ticket someone moved meanwhile is
-left where it went. Linear has no transition graph, so rig sets the path's last state directly
+named. Each step, the first included, reads the status again before it moves, and a ticket
+someone moved meanwhile is left where it went. Linear has no transition graph, so rig sets the path's last state directly
 and a Linear ticket never enters the states before it: an org that relies on an intermediate
 state there maps it to a moment of its own. A path that names a state twice is a config problem, and so is a path that passes through the
 state a later moment ends in, since a ticket already there would be moved back.

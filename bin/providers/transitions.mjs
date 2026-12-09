@@ -139,14 +139,13 @@ export function walkTransitions (key, config, moment, { status, offered, move })
   let at = from
   const hops = []
   for (const next of plan.remaining) {
-    // Each hop after the first reads the status again: a ticket a person or the tracker's
-    // automation moved meanwhile is left where it went, since what Jira offers from there may
-    // lead back. The read narrows the race; the tracker offers no move conditional on a status.
-    if (hops.length) {
-      const now = status().name
-      if (!same(now, at)) return { from, to: now, hops, stays: `${key} went to ${now} while rig moved it, after ${at}, so rig stopped there` }
-    }
     const options = offered()
+    // Every hop, the first too, reads the status again once the offered transitions are in and
+    // before it moves: a ticket a person or the tracker's automation moved meanwhile is left where
+    // it went, since what Jira offers from there may lead back. The read narrows the race; the
+    // tracker offers no move conditional on a status.
+    const now = status().name
+    if (!same(now, at)) return { from, to: now, hops, stays: `${key} went to ${now} while rig moved it, after ${at}, so rig stopped there` }
     const t = options.find(o => same(o.to, next))
     if (!t) {
       const can = [...new Set(options.map(o => o.to))]
