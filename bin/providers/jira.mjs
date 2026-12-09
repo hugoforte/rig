@@ -111,7 +111,9 @@ function resolveJiraField (jiraClient, t, cache, key, value, systemFallback) {
   const ids = [key, systemFieldId(key)].filter(Boolean)
   const field = cache.metadata.find(f => f.name.toLowerCase() === name.toLowerCase() || ids.includes(f.id))
   if (field) {
-    return { id: field.id, value: key === 'components' ? resolveComponentIds(field.allowedValues, field.name, where, value) : value }
+    // Components by the field rig.json names (a custom field may be called that) or the one matched.
+    const components = key.toLowerCase() === 'components' || field.id === 'components'
+    return { id: field.id, value: components ? resolveComponentIds(field.allowedValues, field.name, where, value) : value }
   }
   const systemId = (systemFallback && systemFieldId(key)) ||
     refuse(`no field named "${name}" for ${where} — check rig.json or the name in Jira`)

@@ -73,6 +73,8 @@ test('jiraViaRest: field metadata carries system fields, so components resolve w
   ])
   const t = { org: 'acme', project: 'PROJ', type: 'Story', fields: { components: ['payments'], story_points: 3 } }
   assert.deepEqual(resolveJiraFields(jira, t, [], { systemFallback: false }).fields, { components: ['10100'], customfield_10016: 3 })
+  // Spelled as Jira names the field, the value still resolves to the component's id.
+  assert.deepEqual(resolveJiraFields(jira, { ...t, fields: {} }, ['Components=payments'], { systemFallback: false }).fields, { components: ['10100'] })
   assert.throws(() => resolveJiraFields(jira, { ...t, fields: { labels: ['x'] } }, [], { systemFallback: false }), /no field named "labels" for PROJ\/Story/)
   assert.throws(() => jira.fieldMetadata('PROJ', 'Epic'), /PROJ has no issue type "Epic" \(it has Story, Bug\)/)
 })
