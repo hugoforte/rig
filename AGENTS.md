@@ -1051,7 +1051,8 @@ close the ticket by hand then. `rig pr` leaves the `Fixes` line out for such a t
 it on the `Tickets:` line instead, since GitHub would close it at the merge (decision 234).
 
 **A Jira or Linear ticket moves at the close only where its org maps `landed`** (ADR 0007). When
-every PR merged, `rig close` first walks the ticket along the `landed` path and prints
+every PR merged, `rig close` first moves the ticket to the `landed` path's end, step by step in
+Jira and directly in Linear, which has no transition graph, and prints
 `moved PROJ-1: In Review -> Done`, then comments; a ticket that moved, or was already there, gets
 no "move it yourself" line. An abandon, or a close forced past an unmerged PR, moves nothing. A
 ticket another open work carries is not moved (`not moving PROJ-1: work-b still carries it`), by
