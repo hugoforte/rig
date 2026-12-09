@@ -517,13 +517,20 @@ const persistFakeTrackers = () => { current.github.persist(); current.jira.persi
 // One provider per kind of tracker, by kind, over the adapters above (bin/providers/). Jira's
 // provider takes both of its ways in and picks the one each org's config names.
 const trackerProviders = () => (current.providers ??= providerRegistry({ github, jira: { twg: jira, rest: jiraRest }, linear }))
-// The VCS host behind an org's repos (bin/hosts/): rig.json's `host.<org>`, or the default.
-// `hosts` is that map, read from the data root's rig.json unless a caller holds a config already.
+// The VCS host behind an org's repos (bin/hosts/): `host.<org>` in the rig.json of the data root
+// that holds the org, or the default. `config` is that root's config, merged or as rig.json
+// holds it, and is always the caller's to give: the root a command stands in is not always the
+// one that holds the org (a page of a colleague's PR, tidy over every root), and with several
+// roots and none chosen there is no root to fall back on.
 // Everything rig asks of a repo, its pull requests and its web URLs goes through one of these.
 const hostRegistry = () => (current.hosts ??= hostPorts({ github }))
-const hostFor = (org, hosts = repoConfigJson().host) => hostOf(hostRegistry(), hosts, org)
+function hostFor (org, config) {
+  if (!config || typeof config !== 'object') throw new Error(`hostFor(${org}): no config to read host.${org} from — pass the config of the data root that holds ${org}`)
+  return hostOf(hostRegistry(), config.host, org)
+}
 // The data root's own repo's host, which rig.json cannot name, being read out of that repo; and
-// the host of what belongs to no repo, such as whether its CLI is signed in.
+// the host of what belongs to no repo but this machine: whether its CLI is signed in, and
+// whether its stack tool is installed.
 const host = () => hostOf(hostRegistry(), {}, null)
 // The check of each tracker with a tool or key of its own (twg on PATH, an API key) for the orgs
 // `trackers` (rig.json's `tracker` map) name: one `{ ok, tool, line, fix }` per way in, for init
@@ -1231,7 +1238,7 @@ function resolveOrg (cfg, { owner, name: repo }) {
   if (cat) return { org: cat.org, repo: cat.repo }
   for (const org of cfg.orgs) {
     let found = null
-    const error = trackerFailure(() => { found = hostFor(org).repo(org, repo) })
+    const error = trackerFailure(() => { found = hostFor(org, cfg).repo(org, repo) })
     if (error) {
       die(`cannot resolve "${repo}": could not ask GitHub whether ${org}/${repo} exists (${error}) — ` +
         `authorise gh's token for ${org} (SAML SSO, for one), catalogue the repo, or list ${org} after the org that has it in \`orgs\``)
@@ -1251,7 +1258,7 @@ function resolveInOrg (cfg, owner, repo) {
   const cat = catalogEntryFor(loadCatalog(), { org, repo })
   if (cat) return { org, repo: cat.repo }
   let found = null
-  const error = trackerFailure(() => { found = hostFor(org).repo(org, repo) })
+  const error = trackerFailure(() => { found = hostFor(org, cfg).repo(org, repo) })
   if (error) {
     die(`cannot resolve "${named}": could not ask GitHub whether ${org}/${repo} exists (${error}) — ` +
       `authorise gh's token for ${org} (SAML SSO, for one), or catalogue the repo`)
@@ -1328,7 +1335,7 @@ TODO: what this repo actually is, its gotchas, and the expensive-to-rediscover f
 // are not this machine's.
 const trees = cfg => worktrees({
   mirrorRoot: cfg.mirrorRoot,
-  remotes: env().RIG_FAKE_REMOTES ? remotesInDirectory(env().RIG_FAKE_REMOTES) : { url: (org, repo) => hostFor(org, cfg.host).cloneUrl(org, repo) },
+  remotes: env().RIG_FAKE_REMOTES ? remotesInDirectory(env().RIG_FAKE_REMOTES) : { url: (org, repo) => hostFor(org, cfg).cloneUrl(org, repo) },
   run: exec,
   step,
   warn,
@@ -1498,24 +1505,28 @@ const contextDocRef = id => recordUrl(id, 'context.md') || `work/${id}/context.m
 // How widely a GitHub repo can be read, narrowest first.
 const REACH = ['private', 'internal', 'public']
 
-// A repo's visibility, or null when GitHub would not say.
-function visibilityOf (spec) {
-  const key = spec.toLowerCase()
+// A repo's visibility on the host `on` names, or null when the host would not say.
+function visibilityOn (on, spec) {
+  const key = `${on.kind}:${spec.toLowerCase()}`
   if (!current.visibilities.has(key)) {
     const [org, name] = spec.split('/')
     let found = null
-    trackerFailure(() => { found = hostFor(org).repo(org, name)?.visibility })
+    trackerFailure(() => { found = on.repo(org, name)?.visibility })
     current.visibilities.set(key, REACH.includes(found) ? found : null)
   }
   return current.visibilities.get(key)
 }
 
+// An org's repo's visibility, on the host the config of the data root holding the org names.
+const visibilityOf = (cfg, spec) => visibilityOn(hostFor(spec.split('/')[0], cfg), spec)
+
 // A data root with no remote is private: nobody but this machine can read it. One GitHub does
-// not host answers `elsewhere`, since nothing says who can read it.
+// not host answers `elsewhere`, since nothing says who can read it. The data root's own repo is
+// on the default host, whatever rig.json says of its owner as an org.
 function dataRootVisibility (root = dataRoot()) {
   if (!dataRemoteUrl(root)) return 'private'
   const spec = dataRootSpec(root)
-  return spec ? visibilityOf(spec) : 'elsewhere'
+  return spec ? visibilityOn(host(), spec) : 'elsewhere'
 }
 
 // The data root's `owner/name` on its host, or null with no remote or one its host does not serve.
@@ -1526,16 +1537,16 @@ const dataRootSpec = (root = dataRoot()) => host().specOf(dataRemoteUrl(root))
 // path in it, and GitHub keeps a body's edit history, so a link published cannot be taken back.
 // A data root hosted elsewhere is never linked. Null when GitHub would not say for either side,
 // which callers treat as no.
-function mayLink (spec, dataRootDir = dataRoot()) {
-  const [here, root] = [visibilityOf(spec), dataRootVisibility(dataRootDir)]
+function mayLink (cfg, spec, dataRootDir = dataRoot()) {
+  const [here, root] = [visibilityOf(cfg, spec), dataRootVisibility(dataRootDir)]
   if (root === 'elsewhere') return false
   return here && root ? REACH.indexOf(here) <= REACH.indexOf(root) : null
 }
 
 // `mayLink` for text about to be written, saying once, of whichever side GitHub would not answer
 // for, that the link is left out: a link left out costs a click.
-function linkOrSay (spec) {
-  const may = mayLink(spec)
+function linkOrSay (cfg, spec) {
+  const may = mayLink(cfg, spec)
   if (may !== null) return may
   // Named for the side GitHub would not answer for: the data root once, whatever the target.
   const rootUnknown = dataRootVisibility() === null
@@ -1561,7 +1572,7 @@ function ticketOffPr (cfg, work, key, spec) {
   const unsaid = s => ({ why: `GitHub would not say how visible ${s} is`, unknown: true })
   const repo = placeOfKey(key)
   if (!repo) {
-    const here = visibilityOf(spec)
+    const here = visibilityOf(cfg, spec)
     if (!here) return unsaid(spec)
     if (here !== 'private') return { why: 'its tracker is not GitHub, so the PR\'s readers may not be its readers' }
     const org = routeTicket(cfg, work, key).org
@@ -1569,11 +1580,11 @@ function ticketOffPr (cfg, work, key, spec) {
     return org.toLowerCase() === owner ? null : { why: `its tracker is ${org}'s, not ${spec.split('/')[0]}'s` }
   }
   if (repo.toLowerCase() === spec.toLowerCase()) return null
-  const there = visibilityOf(repo)
+  const there = visibilityOf(cfg, repo)
   if (there === 'public') return null
   if (!there) return unsaid(repo)
   if (repo.split('/')[0].toLowerCase() !== owner) return { why: `it is ${there} to another owner` }
-  const here = visibilityOf(spec)
+  const here = visibilityOf(cfg, spec)
   if (!here) return unsaid(spec)
   return REACH.indexOf(there) >= REACH.indexOf(here) ? null : { why: 'it is less visible than the PR' }
 }
@@ -1592,9 +1603,9 @@ const ticketBody = (work, prose, { link }) => [
 
 // Whether a body written on `key` may link the context doc: as the place the tracker says
 // governs that answers (`linkScope`), and always where no place does.
-const mayLinkOn = (tracker, key) => {
+const mayLinkOn = (cfg, tracker, key) => {
   const scope = tracker.linkScope(key)
-  return scope ? linkOrSay(scope) : true
+  return scope ? linkOrSay(cfg, scope) : true
 }
 
 // What `tracker.<org>` lacks for `rig new --ticket` to create in it, and what the create's
@@ -1621,7 +1632,7 @@ function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields = [],
   for (const line of tracker.ignoredOptions({ fields, parent })) warn(line)
   const input = {
     config: t, summary: work.title || work.id, brief, fields, parent,
-    ticketBody: (prose, opts) => ticketBody(work, prose, opts), linkOrSay,
+    ticketBody: (prose, opts) => ticketBody(work, prose, opts), linkOrSay: spec => linkOrSay(cfg, spec),
   }
   if (dryRun) {
     for (const line of tracker.previewCreate(input)) say(line)
@@ -1873,7 +1884,7 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
     // Asked of a ticket this close would otherwise close, and of every ticket an abandon would tell.
     const found = abandoned || merged ? carriers(key) : null
     if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    const link = mayLinkOn(tracker, key)
+    const link = mayLinkOn(cfg, tracker, key)
     const kept = !abandoned && found && keptOpen(found) ? found : null
     const { said, saidWarn } = abandoned ? { said: `commented on ${key} (left open: abandoned)` }
       : !merged ? { said: `commented on ${key} (left open: ${reason})` }
@@ -1974,7 +1985,7 @@ function stageWrites (cfg, work, stages, { abandoned, landing = null, carriers }
     const { said, saidWarn } = kept ? keptSaid(key, kept, ` (stage ${names})`)
       : closes ? { said: `closed ${key} (stage ${names} landed)` }
         : { said: `commented on ${key} (left open: ${why})` }
-    writes.push({ key, route, tracker, body: body(mayLinkOn(tracker, key), kept), close: closes && !kept, said, saidWarn })
+    writes.push({ key, route, tracker, body: body(mayLinkOn(cfg, tracker, key), kept), close: closes && !kept, said, saidWarn })
   }
   return writes
 }
@@ -2120,7 +2131,7 @@ function regenerate (cfg, work) {
     // One `gh pr list` per repo, which is the price of this file not still saying `main`
     // after a PR is repointed. It is the only GitHub call a plain `rig save` makes, and a
     // refusal costs a label, never the file.
-    lines.push(`- Base: \`${baseLabel(prAndBase(r, work.branch))}\`${c?.stack ? ` · Stack: ${c.stack}` : ''}`)
+    lines.push(`- Base: \`${baseLabel(prAndBase(cfg, r, work.branch))}\`${c?.stack ? ` · Stack: ${c.stack}` : ''}`)
     if (c?.setup?.length) lines.push(`- Setup: ${c.setup.map(s => `\`${s}\``).join(' · ')}`)
     if (c?.check?.length) lines.push(`- Check: ${c.check.map(s => `\`${s}\``).join(' · ')}`)
     if (c?.docs?.length) lines.push(`- Docs: ${c.docs.map(s => `\`${s}\``).join(' · ')}`)
@@ -2910,7 +2921,7 @@ function topBranch (cfg, work, entry) {
   const landed = b => {
     if (branchRecord(entry, b)?.pr) return true
     let pr = null
-    trackerFailure(() => { pr = hostFor(org).prForBranch(org, repo, b) })
+    trackerFailure(() => { pr = hostFor(org, cfg).prForBranch(org, repo, b) })
     return pr?.state === 'MERGED'
   }
   const top = stageOrder(work, [chain]).filter(s => !withdrawalOf(s)).map(s => s.branch)
@@ -2922,13 +2933,13 @@ function topBranch (cfg, work, entry) {
 // The open pull requests stacked on `top` that the record does not know, followed up the
 // stack while it is one line. Two landing on the same branch is a fork, returned as it is:
 // which of them is the work is not something rig can tell.
-function stackedAbove (work, entry, top) {
+function stackedAbove (cfg, work, entry, top) {
   const known = new Set([work.branch, ...work.stages.map(s => s.branch)])
   const line = []
   let fork = []
   for (let at = top; ;) {
     let onto = []
-    const error = trackerFailure(() => { onto = hostFor(entry.org).prsOnto(entry.org, entry.repo, at) })
+    const error = trackerFailure(() => { onto = hostFor(entry.org, cfg).prsOnto(entry.org, entry.repo, at) })
     if (error) return { line, fork, error }
     onto = onto.filter(pr => !known.has(pr.branch))
     if (onto.length !== 1) { fork = onto; break }
@@ -2940,9 +2951,9 @@ function stackedAbove (work, entry, top) {
 }
 
 // Why a branch could not be put back, in its pull request's terms.
-function whyAbsent (entry, branch) {
+function whyAbsent (cfg, entry, branch) {
   let pr = null
-  const error = trackerFailure(() => { pr = hostFor(entry.org).prForBranch(entry.org, entry.repo, branch) })
+  const error = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (error) return `GitHub would not say whether it had a PR (${error})`
   if (!pr) return 'it has no PR, so it was never pushed from the machine that made it'
   return `PR #${pr.number} ${pr.state} ${pr.url}`
@@ -2958,7 +2969,7 @@ function restoreRepo (cfg, work, entry, { tip = false, setup = false } = {}) {
   const t = trees(cfg)
   t.fetch({ org, repo })
   const top = topBranch(cfg, work, entry)
-  const above = stackedAbove(work, entry, top)
+  const above = stackedAbove(cfg, work, entry, top)
   const tipBranch = above.line.at(-1)?.branch
   let branch = tip && tipBranch ? tipBranch : top
   let from = t.checkOut({ org, repo, branch, dest })
@@ -2968,7 +2979,7 @@ function restoreRepo (cfg, work, entry, { tip = false, setup = false } = {}) {
     from = t.checkOut({ org, repo, branch, dest })
   }
   if (!from) {
-    warn(`${repo}: ${branch} is on neither the remote nor the mirror — not recreated; ${whyAbsent(entry, branch)}`)
+    warn(`${repo}: ${branch} is on neither the remote nor the mirror — not recreated; ${whyAbsent(cfg, entry, branch)}`)
     return false
   }
   prepareWorktree(cfg, org, repo, dest)
@@ -3067,7 +3078,7 @@ cmds.restore = ({ flags, positional }) => {
   const cfg = config()
   const chat = chatFlag(flags)
   const work = loadWork(cfg, findWorkId(cfg, positional[0] || flags.work))
-  if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'} — there is nothing to restore${landedPrs(work) ? '' : ` (\`rig reopen ${work.id}\` if that was a mistake)`}`)
+  if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'} — there is nothing to restore${landedPrs(cfg, work) ? '' : ` (\`rig reopen ${work.id}\` if that was a mistake)`}`)
   if (!work.repos.length) die(`${work.id} has no repos attached — there is nothing to restore`)
   restoreFolder(cfg, work, { tip: !!flags.tip, setup: !!flags.setup })
   if (chat) bindChat(cfg, work, chat)
@@ -3555,9 +3566,9 @@ cmds.detach = ({ flags, positional }) => {
 // take the whole listing down; the caller shows the state as unknown, and `close` treats
 // unknown as a blocker. A refused lookup leaves the recorded base in place and keeps
 // `prError` beside it, so no caller can pass the record off as the live answer.
-function prAndBase (entry, branch) {
+function prAndBase (cfg, entry, branch) {
   const s = { pr: null, base: entry.base, recordedBase: entry.base }
-  s.prError = trackerFailure(() => { s.pr = hostFor(entry.org).prForBranch(entry.org, entry.repo, branch) })
+  s.prError = trackerFailure(() => { s.pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (s.pr?.base) s.base = s.pr.base
   return s
 }
@@ -3576,7 +3587,7 @@ const baseLabel = s => s.prError ? `${s.recordedBase} (recorded — GitHub would
   : s.recordedBase
 
 function repoState (cfg, entry, branch) {
-  const s = { repo: entry.repo, ...prAndBase(entry, branch) }
+  const s = { repo: entry.repo, ...prAndBase(cfg, entry, branch) }
   return Object.assign(s, trees(cfg).state({ dir: entry.path, base: s.base, recordedBase: entry.base, branch }))
 }
 
@@ -3603,7 +3614,7 @@ function relativeAge (iso) {
 // `error` carries a refused lookup: a consumer measuring cycle time has to tell "GitHub would
 // not say" from "there is none", and a null that means both is how a work silently leaves
 // the numerator.
-function prTiming (entry, pr) {
+function prTiming (cfg, entry, pr) {
   // The PR's own base when it has one: a stacked branch measured from `main` dates itself
   // to the first commit of the PR underneath it, which is not when this work started.
   const fromBranch = () => branchFirstCommitAt(entry, pr?.base)
@@ -3611,7 +3622,7 @@ function prTiming (entry, pr) {
   let times = null
   // A PR gh could not read throws, and one gh answered with nothing is null; neither is a PR
   // nobody reviewed. Left as a plain null, that work leaves the review figures without a trace.
-  const error = trackerFailure(() => { times = hostFor(entry.org).prTimeline(entry.org, entry.repo, pr.number) }) ||
+  const error = trackerFailure(() => { times = hostFor(entry.org, cfg).prTimeline(entry.org, entry.repo, pr.number) }) ||
     (times ? undefined : `GitHub would not answer for ${entry.org}/${entry.repo}#${pr.number}`)
   if (!times) return { firstCommitAt: fromBranch(), error }
   return { ...times, firstCommitAt: times.firstCommitAt || fromBranch(), error }
@@ -3626,19 +3637,19 @@ function prTiming (entry, pr) {
 // The merged pull request on one branch of a work, as `rig close` and `rig backfill` store it:
 // `{ pr, base }` once it merged and its facts were read, `{}` while it has not merged, and
 // `{ error }` when GitHub or git would not say.
-function mergedPrRecord (entry, branch) {
+function mergedPrRecord (cfg, entry, branch) {
   let pr = null
-  const prError = trackerFailure(() => { pr = hostFor(entry.org).prForBranch(entry.org, entry.repo, branch) })
+  const prError = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (prError) return { error: prError }
   if (!pr || pr.state !== 'MERGED') return {}
-  const { record, error } = terminalPr(entry, pr)
+  const { record, error } = terminalPr(cfg, entry, pr)
   return error ? { error } : { pr: record, base: pr.base || null }
 }
 
-function terminalPr (entry, pr) {
+function terminalPr (cfg, entry, pr) {
   // The one place that decides what terminal means, rather than each caller deciding again.
   if (!pr || pr.state !== 'MERGED') return { error: `${entry.repo}: PR is ${pr ? pr.state.toLowerCase() : 'absent'}, not merged` }
-  const timing = prTiming(entry, pr)
+  const timing = prTiming(cfg, entry, pr)
   if (timing.error) return { error: timing.error }
   // Without the first commit there is no start line, and a record is what stops rig asking
   // again — so an incomplete one would cache the missing half of every cycle time forever.
@@ -3759,7 +3770,7 @@ function repoEntryJson (cfg, entry, branch, live) {
     const { title: _title, body: _body, labels: _labels, additions: _additions, deletions: _deletions, changedFiles: _changedFiles, ...pr } = s.pr
     out.pr = pr
   } else out.pr = null
-  const timing = prTiming(entry, s.pr)
+  const timing = prTiming(cfg, entry, s.pr)
   out.firstCommitAt = timing.firstCommitAt ?? null
   // One refusal, two things left unknown: where the work started, and whether it was ever
   // reviewed. Both are named, because a consumer counting either would otherwise count a
@@ -4533,7 +4544,7 @@ cmds.next = ({ flags }) => {
       : repos.filter((r, i) => {
         if (r.pr?.state !== 'OPEN') return false
         const spec = repoSpec(work.repos[i])
-        const link = mayLink(spec)
+        const link = mayLink(cfg, spec)
         if (link === null) return false
         const tickets = namingUnknown(work, prTickets(cfg, work, stack, spec), ticketsOnPr(r.pr.body))
         return !prSaysRecord(r.pr, prText(cfg, work, stack, { spec, link, number: r.pr.number, tickets }))
@@ -4543,7 +4554,7 @@ cmds.next = ({ flags }) => {
     leftover: leftHere(cfg, work),
     // Asked of a repo with no PR, which is the only kind the offer it goes beside can name.
     bumps: work.closedAt ? [] : repos.flatMap((r, i) => {
-      const release = !r.pr && !r.merged && r.pushed ? releaseAsked(work.repos[i], work.branch) : null
+      const release = !r.pr && !r.merged && r.pushed ? releaseAsked(cfg, work.repos[i], work.branch) : null
       return release ? [{ repo: r.repo, release }] : []
     }),
     // Only this work's repos, not the whole catalogue: `doctor` reports every draft in the
@@ -4557,7 +4568,7 @@ cmds.next = ({ flags }) => {
     docs: repos.length && repos.every(r => r.merged) ? docsTargets(work) : [],
     // Only what `rig stage --link` would link: an answer GitHub will not give offers nothing.
     unstacked: work.repos.filter(entry => {
-      const s = stageStack(stack, entry, work.branch)
+      const s = stageStack(cfg, stack, entry, work.branch)
       return !!s && !s.unknown && !s.problem && !s.linked
     }).map(entry => entry.repo),
     // One more lookup per open work-branch PR, and only here: `rig next` is the one command
@@ -4566,7 +4577,7 @@ cmds.next = ({ flags }) => {
     reviews: phaseOf(work, repos) !== 'reviewing' ? [] : repos.flatMap((r, i) => {
       if (r.pr?.state !== 'OPEN' || !r.pr.number) return []
       const { org, repo: name } = work.repos[i]
-      const review = hostFor(org).prReview(org, name, r.pr.number)
+      const review = hostFor(org, cfg).prReview(org, name, r.pr.number)
       const checks = review?.checks ?? null
       if (!['FAILURE', 'ERROR'].includes(checks)) return [{ repo: r.repo, unresolved: review?.unresolved ?? null, checks }]
       // Whether the base moved past the branch: `rig pr`'s base check (#208), asked here for a
@@ -4764,9 +4775,9 @@ const prText = (cfg, work, stack, { spec, link, number, tickets }) => ({ title: 
 // as the `version` check's own `bumpFor` reads it (decision 130). Null on a repo that does not
 // release by bump (`releasesByBump`) or whose labels GitHub would not list, where the line
 // could be false, and for a branch that names no bump.
-function releaseAsked (entry, branch, prLabels = []) {
+function releaseAsked (cfg, entry, branch, prLabels = []) {
   let labels = null
-  trackerFailure(() => { labels = hostFor(entry.org).labels(entry.org, entry.repo) })
+  trackerFailure(() => { labels = hostFor(entry.org, cfg).labels(entry.org, entry.repo) })
   if (!labels || !releasesByBump(labels)) return null
   const { bump, reason } = bumpFor({ branch, labels: prLabels })
   if (!bump) return null
@@ -4809,7 +4820,7 @@ cmds.pr = ({ flags }) => {
     if (onLandedStage(stack, state.on)) warn(`${entry.repo}: the worktree is still on ${state.on}, a stage that has landed — ${backToWorkBranch(work).map(c => `\`${c}\``).join(', then ')}`)
     if (state.prError) { warn(`${entry.repo}: GitHub would not say whether a PR exists (${state.prError}) — not opening one`); continue }
     const sayRelease = labels => {
-      const release = releaseAsked(entry, work.branch, labels)
+      const release = releaseAsked(cfg, entry, work.branch, labels)
       if (release) step(`${entry.repo}: this PR asks for ${release}`)
     }
     if (state.pr && state.pr.state === 'OPEN') {
@@ -4838,9 +4849,9 @@ cmds.pr = ({ flags }) => {
     if (verified?.state === 'unknown') step(`${entry.repo}: could not tell whether a check passed at this patch (${verified.error})`)
     const spec = repoSpec(entry)
     const tickets = prTickets(cfg, work, stack, spec)
-    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), tickets })
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(cfg, spec), tickets })
     let made = null
-    const failed = trackerFailure(() => { made = hostFor(entry.org).createPr(entry.org, entry.repo, { branch: work.branch, base, ...text }) })
+    const failed = trackerFailure(() => { made = hostFor(entry.org, cfg).createPr(entry.org, entry.repo, { branch: work.branch, base, ...text }) })
     if (failed) { warn(`${entry.repo}: could not open a PR (${failed})`); continue }
     sayTicketsLeftOff(spec, tickets)
     ok(`${entry.repo}: PR #${made.number} → ${base}  ${C.dim(made.url)}`)
@@ -4857,22 +4868,24 @@ function pageThresholdOf (prPage, entry, catalog = loadCatalog()) {
 }
 
 // Where a page for this repo may go: `pageSite`'s answer, from what GitHub says. A big stack asks
-// once a run about a data root's site, and `fresh` asks again, which the write always does.
-function pageSiteOf (entry, { root = dataRoot(), fresh = false } = {}) {
+// once a run about a data root's site, and `fresh` asks again, which the write always does. The
+// site is the data root's own repo's, so it is asked of the default host; the code's repo is
+// asked of its org's host, from `cfg`, the config of the data root holding that org.
+function pageSiteOf (cfg, entry, { root = dataRoot(), fresh = false } = {}) {
   const site = s => {
     if (!fresh && current.pageSites.has(s)) return current.pageSites.get(s)
     const [org, name] = s.split('/')
     let found
-    const answer = trackerFailure(() => { found = hostFor(org).pagesSite(org, name) }) ? undefined : found
+    const answer = trackerFailure(() => { found = host().pagesSite(org, name) }) ? undefined : found
     current.pageSites.set(s, answer)
     return answer
   }
   const rootSpec = dataRootSpec(root)
   const answer = !dataRemoteUrl(root) ? { none: true }
     : !rootSpec ? { elsewhere: true }
-      : { spec: rootSpec, visibility: visibilityOf(rootSpec), site: site(rootSpec) }
+      : { spec: rootSpec, visibility: visibilityOn(host(), rootSpec), site: site(rootSpec) }
   const spec = repoSpec(entry)
-  return pageSite({ spec, visibility: visibilityOf(spec), root: answer })
+  return pageSite({ spec, visibility: visibilityOf(cfg, spec), root: answer })
 }
 
 // The page recorded for this very PR. One recorded for another number, closed since and the branch
@@ -4891,7 +4904,7 @@ function pageFact (cfg, work, entry, pr, branch = work.branch, placed = null) {
   const page = pageOf(entry, branch, pr)
   const fact = { repo: branch === work.branch ? entry.repo : `${entry.repo} (${branch})`, size, threshold, due, page, prHead: pr?.head ?? null }
   if (due && !page) {
-    const { why, warning } = placed || pageSiteOf(entry)
+    const { why, warning } = placed || pageSiteOf(cfg, entry)
     if (why) fact.why = why
     if (warning) fact.warning = warning
   }
@@ -4906,7 +4919,7 @@ function pageFactBefore (cfg, work, entry, base) {
   const due = pageDue(size, threshold)
   const fact = { repo: entry.repo, size, threshold, due, page: null, prHead: null, upcoming: true }
   if (due) {
-    const { why, warning } = pageSiteOf(entry)
+    const { why, warning } = pageSiteOf(cfg, entry)
     if (why) fact.why = why
     if (warning) fact.warning = warning
   }
@@ -4948,7 +4961,7 @@ function pagesForNext (cfg, work, repos, states, stack) {
     return before ? [before] : []
   })
   facts.push(...openStagePrs(work, stack).map(({ entry, branch, pr }) => pageFact(cfg, work, entry, pr, branch)))
-  facts.push(...adoptedPrs(work).filter(row => row.pr).map(({ entry, branch, pr }) => pageFact(cfg, work, entry, pr, branch)))
+  facts.push(...adoptedPrs(cfg, work).filter(row => row.pr).map(({ entry, branch, pr }) => pageFact(cfg, work, entry, pr, branch)))
   for (const fact of facts) for (const problem of fact.threshold.problems) warn(`${fact.repo}: ${problem}`)
   return facts
 }
@@ -4958,11 +4971,11 @@ function pagesForNext (cfg, work, repos, states, stack) {
 // merged has no page to offer, and one GitHub would not say of is a row saying so, which `rig next`
 // passes over as it does a work branch's. The branch is what was adopted, as a stage is its branch,
 // so a new PR on it is the work's too, and `pageOf`'s number keeps the old page off it.
-function adoptedPrs (work, entries = work.repos) {
+function adoptedPrs (cfg, work, entries = work.repos) {
   const own = new Set(workBranches(work))
   return entries.flatMap(entry => (entry.branches || []).filter(b => b.adoptedAt && !own.has(b.branch)).flatMap(b => {
     let pr = null
-    const failed = trackerFailure(() => { pr = hostFor(entry.org).prForBranch(entry.org, entry.repo, b.branch) })
+    const failed = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, b.branch) })
     if (failed) return [{ entry, branch: b.branch, pr: null, adopted: true, error: `GitHub would not say whether a PR is open (${failed})` }]
     return pr?.state === 'OPEN' ? [{ entry, branch: b.branch, pr, adopted: true }] : []
   }))
@@ -5028,7 +5041,7 @@ function adoption (text, flags) {
   if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'}`)
   const entry = work.repos.find(r => sameRepo(r, named)) || die(`${named.org}/${named.repo} is not attached to ${work.id} — a PR is adopted into a repo the work holds`)
   let pr = null
-  const failed = trackerFailure(() => { pr = hostFor(entry.org).prByNumber(entry.org, entry.repo, named.number) })
+  const failed = trackerFailure(() => { pr = hostFor(entry.org, cfg).prByNumber(entry.org, entry.repo, named.number) })
   if (failed) die(`GitHub would not say what ${named.url} is (${failed})`)
   if (!pr) die(`GitHub has no pull request at ${named.url}`)
   const which = `PR #${pr.number} on ${pr.branch}`
@@ -5058,12 +5071,12 @@ function adoption (text, flags) {
 function pagePrs (cfg, work, entries) {
   const stack = work.stages.length ? stackOf(work, branchRows(cfg, work)) : []
   const rows = entries.map(entry => {
-    const { pr, prError } = prAndBase(entry, work.branch)
+    const { pr, prError } = prAndBase(cfg, entry, work.branch)
     if (prError) return { entry, branch: work.branch, pr: null, error: `GitHub would not say whether a PR is open (${prError})` }
     if (pr?.state !== 'OPEN') return { entry, branch: work.branch, pr: null, error: 'no open PR, and a page describes one' }
     return { entry, branch: work.branch, pr }
   })
-  return [...rows, ...openStagePrs(work, stack, entries), ...adoptedPrs(work, entries)]
+  return [...rows, ...openStagePrs(work, stack, entries), ...adoptedPrs(cfg, work, entries)]
 }
 
 // Everything the skill needs to write one PR's page, and everything `rig page` says of it.
@@ -5072,7 +5085,7 @@ function pageReport (cfg, work, { entry, branch, pr, error, adopted = false }) {
   const label = side ? `${entry.repo} (${branch})` : entry.repo
   const base = { repo: entry.repo, label, spec: repoSpec(entry), stage: side && !adopted, adopted, page: pageOf(entry, branch, pr) }
   if (error) return { ...base, pr: null, error }
-  const placed = pageSiteOf(entry)
+  const placed = pageSiteOf(cfg, entry)
   const fact = pageFact(cfg, work, entry, pr, branch, placed)
   return {
     ...base,
@@ -5086,7 +5099,7 @@ function pageReport (cfg, work, { entry, branch, pr, error, adopted = false }) {
     warning: placed.warning ?? null,
     // Kept with the work so a rebuild starts from it. Null where the data root is wider than the
     // code: then the skill keeps it somewhere of its own.
-    source: pageSourceAllowed(visibilityOf(repoSpec(entry)), dataRootVisibility()) ? path.join(recordDir(work.id), 'pages', `${entry.repo}${side ? `-${pr.number}` : ''}.md`) : null,
+    source: pageSourceAllowed(visibilityOf(cfg, repoSpec(entry)), dataRootVisibility()) ? path.join(recordDir(work.id), 'pages', `${entry.repo}${side ? `-${pr.number}` : ''}.md`) : null,
   }
 }
 
@@ -5124,18 +5137,18 @@ function readBuiltPage (file, expected) {
 // nothing written where it will not do, and warns whenever what it wrote is public. The visibility
 // judged is that of the repo the page claims, so its head must be a commit of that repo: otherwise a
 // private repo's code could go up under a public PR's name.
-function writePage (entry, number, html, head, { root, allowPublic = false } = {}) {
+function writePage (cfg, entry, number, html, head, { root, allowPublic = false } = {}) {
   let present = false
-  const unknown = trackerFailure(() => { present = hostFor(entry.org).commitExists(entry.org, entry.repo, head) })
+  const unknown = trackerFailure(() => { present = hostFor(entry.org, cfg).commitExists(entry.org, entry.repo, head) })
   if (unknown) die(`${entry.repo}: GitHub would not say whether ${head.slice(0, 7)} is a commit of ${repoSpec(entry)} (${unknown}) — nothing published`)
   if (!present) die(`${entry.repo}: the page is at ${head.slice(0, 7)}, which is not a commit of ${repoSpec(entry)}, so it was built from other code — nothing published`)
-  const placed = pageSiteOf(entry, { ...(root ? { root } : {}), fresh: true })
+  const placed = pageSiteOf(cfg, entry, { ...(root ? { root } : {}), fresh: true })
   if (placed.why) die(`${entry.repo}: no reading page — ${placed.why}. Nothing published`)
   if (placed.needsPublicFlag && !allowPublic) die(`${entry.repo}: ${placed.warning}. Nothing published`)
   const { path: where, url } = pageAddress(placed, entry.org, entry.repo, number)
   const [org, name] = placed.spec.split('/')
   const message = `Reading page for ${repoSpec(entry)}#${number} at ${head.slice(0, 7)}`
-  const failed = trackerFailure(() => hostFor(org).putPage(org, name, { branch: placed.branch, path: where, content: html, message }))
+  const failed = trackerFailure(() => host().putPage(org, name, { branch: placed.branch, path: where, content: html, message }))
   if (failed) die(`${entry.repo}: could not publish to ${placed.spec} (${failed}) — nothing recorded`)
   ok(`${entry.repo}: reading page at ${head.slice(0, 7)} on ${placed.spec}  ${C.dim(url)}`)
   if (placed.public) warn(`${entry.repo}: this page is public${placed.needsPublicFlag ? ', by --public' : ''}: ${placed.publicReason}`)
@@ -5153,7 +5166,7 @@ function publishPage (cfg, work, rows, { publish: file, public: allowPublic }) {
   const { html, metas, target } = readBuiltPage(file, (wanted, built, said) =>
     open.find(r => r.pr.url.toLowerCase() === wanted) || die(`${built} describes ${said}, which is no open PR of ${work.id} (${open.map(r => r.pr.url).join(', ')}) — nothing published`))
   const { entry, branch, pr } = target
-  const url = writePage(entry, pr.number, html, metas.head, { allowPublic: allowPublic === true })
+  const url = writePage(cfg, entry, pr.number, html, metas.head, { allowPublic: allowPublic === true })
   const page = { url, head: metas.head, number: pr.number, at: new Date().toISOString() }
   ensureBranchRecord(entry, branch, branch === work.branch ? entry.base : null).page = page
   commitAs(work.id, `reading page ${entry.repo} ${metas.head.slice(0, 7)}`)
@@ -5161,9 +5174,9 @@ function publishPage (cfg, work, rows, { publish: file, public: allowPublic }) {
   const saying = pageSaying({ repo: entry.repo, due: false, page, prHead: pr.head })
   if (saying) step(saying.says)
   // A link no PR of this repo may carry is printed, so a page is never published and left unfound.
-  const linkable = pageLinkable(url, mayLink(repoSpec(entry)))
+  const linkable = pageLinkable(url, mayLink(cfg, repoSpec(entry)))
   if (!linkable) step(unlinkable(pr.number, page))
-  if (branch !== work.branch) return linkStagePr(entry, branch, pr.number, page, linkable)
+  if (branch !== work.branch) return linkStagePr(cfg, entry, branch, pr.number, page, linkable)
   if (linkable) step(`\`rig pr --refresh\` carries the link into PR #${pr.number}; a new page can take a minute to serve`)
 }
 
@@ -5172,13 +5185,13 @@ const unlinkable = (number, page) => `PR #${number} may not carry that link, sin
 // The stage PR's body keeps everything it said, and gains or moves the marked region, or loses it
 // where the link may no longer go. Idempotent. Read again here, since the upload took a while and
 // someone may have edited it, and only the body is sent. A link it could not write is printed.
-function linkStagePr (entry, branch, number, page, linkable) {
+function linkStagePr (cfg, entry, branch, number, page, linkable) {
   let fresh = null
-  const unread = trackerFailure(() => { fresh = hostFor(entry.org).prForBranch(entry.org, entry.repo, branch) })
+  const unread = trackerFailure(() => { fresh = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (unread || fresh?.number !== number) return warn(`${entry.repo}: could not read PR #${number} to write its link${unread ? ` (${unread})` : ''} — ${pageLine(page)}`)
   const body = linkable ? pageRegion(fresh.body, page) : pageRegionRemoved(fresh.body)
   if (body === (fresh.body ?? '')) return
-  const failed = trackerFailure(() => hostFor(entry.org).editPr(entry.org, entry.repo, number, { body }))
+  const failed = trackerFailure(() => hostFor(entry.org, cfg).editPr(entry.org, entry.repo, number, { body }))
   if (failed) return warn(`${entry.repo}: could not write the link into PR #${number} (${failed}) — ${pageLine(page)}`)
   if (linkable) step(`PR #${number} carries the link`)
   else step(`PR #${number}'s old link is taken out`)
@@ -5206,31 +5219,32 @@ function pageRootForOrg (org) {
 // the person to post.
 function pageOutside (text, flags) {
   const named = prFromUrl(text) || die(`${text} is not a GitHub pull request's URL`)
+  // The data root holding the org says which host its repos are on, and is where the page goes.
+  const { root, rigJson: cfg } = pageRootForOrg(named.org)
   let pr = null
-  const failed = trackerFailure(() => { pr = hostFor(named.org).prByNumber(named.org, named.repo, named.number) })
+  const failed = trackerFailure(() => { pr = hostFor(named.org, cfg).prByNumber(named.org, named.repo, named.number) })
   if (failed) die(`GitHub would not say what ${named.url} is (${failed})`)
   if (!pr) die(`GitHub has no pull request at ${named.url}`)
   // GitHub's spelling from here on, not whatever was typed: it goes into the page's path.
   const { org, repo: name } = prFromUrl(pr.url) || named
   const entry = { org, repo: name }
   const spec = repoSpec(entry)
-  const { root, rigJson } = pageRootForOrg(org)
   const notOpen = pr.state && pr.state !== 'OPEN' ? `${spec}#${pr.number} is ${pr.state.toLowerCase()}` : null
   if (flags.publish !== undefined) {
     const { html, metas } = readBuiltPage(flags.publish, (wanted, built, said) => wanted === pr.url.toLowerCase() || die(`${built} describes ${said}, not ${pr.url} — nothing published`))
-    const url = writePage(entry, pr.number, html, metas.head, { root, allowPublic: flags.public === true })
+    const url = writePage(cfg, entry, pr.number, html, metas.head, { root, allowPublic: flags.public === true })
     const page = { url, head: metas.head }
     say(pageLine(page))
     if (notOpen) step(notOpen)
     const moved = pageSaying({ repo: `${spec}#${pr.number}`, due: false, page, prHead: pr.head })
     if (moved) step(moved.says)
-    if (pageLinkable(url, mayLink(spec, root))) step(`recorded nowhere, and nothing was posted to ${pr.url}: the link is yours to post`)
+    if (pageLinkable(url, mayLink(cfg, spec, root))) step(`recorded nowhere, and nothing was posted to ${pr.url}: the link is yours to post`)
     else step(`recorded nowhere, and nothing was posted to ${pr.url}. ${unlinkable(pr.number, page)}`)
     return
   }
-  const threshold = pageThresholdOf(rigJson.prPage, entry, loadCatalog(root))
+  const threshold = pageThresholdOf(cfg.prPage, entry, loadCatalog(root))
   const size = pageSize(pr)
-  const placed = pageSiteOf(entry, { root })
+  const placed = pageSiteOf(cfg, entry, { root })
   const report = {
     repo: name,
     label: `${spec}#${pr.number}`,
@@ -5277,15 +5291,15 @@ function refreshPrs (cfg, work, stack) {
   const unknown = unknownStages(stack).map(st => st.branch)
   if (unknown.length) return warn(`GitHub would not say what became of ${unknown.join(', ')} — nothing refreshed`)
   for (const entry of work.repos) {
-    const { pr, prError } = prAndBase(entry, work.branch)
+    const { pr, prError } = prAndBase(cfg, entry, work.branch)
     if (prError) { warn(`${entry.repo}: GitHub would not say whether a PR is open (${prError}) — nothing refreshed`); continue }
     if (pr?.state !== 'OPEN') { step(`${entry.repo}: no open PR — nothing to refresh`); continue }
     const spec = repoSpec(entry)
     const tickets = prTickets(cfg, work, stack, spec)
-    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), number: pr.number, tickets })
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(cfg, spec), number: pr.number, tickets })
     sayTicketsLeftOff(spec, tickets)
     if (prSaysRecord(pr, text)) { step(`${entry.repo}: PR #${pr.number} is already up to date`); continue }
-    const failed = trackerFailure(() => hostFor(entry.org).editPr(entry.org, entry.repo, pr.number, text))
+    const failed = trackerFailure(() => hostFor(entry.org, cfg).editPr(entry.org, entry.repo, pr.number, text))
     if (failed) { warn(`${entry.repo}: could not refresh PR #${pr.number} (${failed})`); continue }
     ok(`${entry.repo}: PR #${pr.number} refreshed from the record  ${C.dim(pr.url)}`)
   }
@@ -5326,7 +5340,7 @@ function branchRows (cfg, work) {
     for (const b of declared) if (!known.has(b)) known.set(b, { branch: b, base: null, absent: true })
     for (const b of known.values()) {
       let pr = null
-      const prError = trackerFailure(() => { pr = hostFor(entry.org).prForBranch(entry.org, entry.repo, b.branch) })
+      const prError = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, b.branch) })
       const recorded = b.pr ? { ...b.pr, state: 'MERGED', recorded: true } : null
       const absent = Boolean(b.absent && !pr && !recorded)
       if (absent && !prError) continue
@@ -5500,7 +5514,7 @@ function linkStages (cfg, work, branch, flags) {
   const stack = stackOf(work, branchRows(cfg, work))
   let tool = null
   for (const entry of work.repos) {
-    const s = stageStack(stack, entry, work.branch)
+    const s = stageStack(cfg, stack, entry, work.branch)
     if (!s) { step(`${entry.repo}: fewer than two stage PRs open — nothing to stack`); continue }
     if (s.problem) { warn(`${entry.repo}: not linked — ${s.problem}`); continue }
     const numbers = s.prs.map(pr => `#${pr.number}`).join(', ')
@@ -5508,17 +5522,17 @@ function linkStages (cfg, work, branch, flags) {
     // Asked once, at the first repo that needs it, and said once; every later repo is still
     // reported, and none of them can be linked either.
     if (!tool) {
-      const failed = trackerFailure(() => { tool = hostFor(entry.org).stackTool() })
+      const failed = trackerFailure(() => { tool = hostFor(entry.org, cfg).stackTool() })
       if (failed) tool = 'unasked'
       if (failed) warn(`could not ask gh about gh stack (${failed})`)
       else if (tool === 'missing') warn('gh stack is not installed — `gh extension install github/gh-stack`; the base branches already carry the stack')
       else if (tool === 'old') warn('gh stack has no `link` — `gh extension upgrade gh-stack`; the base branches already carry the stack')
     }
     if (tool !== 'ok') { step(`${entry.repo}: ${numbers} not linked`); continue }
-    const failed = trackerFailure(() => hostFor(entry.org).linkStack(entry.org, entry.repo, { base: work.branch, urls: s.prs.map(pr => pr.url) }))
+    const failed = trackerFailure(() => hostFor(entry.org, cfg).linkStack(entry.org, entry.repo, { base: work.branch, urls: s.prs.map(pr => pr.url) }))
     if (failed) { warn(`${entry.repo}: could not link ${numbers} (${failed})`); continue }
     // Read back rather than trusted: `gh stack link` can succeed and leave a PR out.
-    const made = stageStack(stack, entry, work.branch)
+    const made = stageStack(cfg, stack, entry, work.branch)
     if (made.linked) {
       ok(`${entry.repo}: ${numbers} are GitHub stack #${made.stack.number}`)
       sayStackMerge(made.stack.number)
@@ -5574,10 +5588,10 @@ function landStages (cfg, work, branch, flags) {
     // A merge queue picks its own merge method and may land a stack in parts, so neither the
     // merge commit nor the all-or-nothing could be kept.
     let queued = null
-    const unasked = trackerFailure(() => { queued = hostFor(entry.org).mergeQueue(entry.org, entry.repo, work.branch) })
+    const unasked = trackerFailure(() => { queued = hostFor(entry.org, cfg).mergeQueue(entry.org, entry.repo, work.branch) })
     if (unasked) { problems.push(`${entry.repo}: GitHub would not say whether ${work.branch} has a merge queue (${unasked})`); continue }
     if (queued) { problems.push(`${entry.repo}: ${work.branch} has a merge queue, which picks its own merge method and may land the stages in parts`); continue }
-    const s = stageStack(stack, entry, work.branch)
+    const s = stageStack(cfg, stack, entry, work.branch)
     if (s?.problem) { problems.push(`${entry.repo}: ${s.problem}`); continue }
     // A stack merges into its own base, so one GitHub would not list is one whose base nobody
     // has checked: it may already hold these PRs on top of the work PR, on the base branch.
@@ -5589,10 +5603,10 @@ function landStages (cfg, work, branch, flags) {
     // One open stage PR may still sit in the stack the stages below it merged from, and
     // GitHub merges a stacked PR only with its stack. One GitHub would not list stacks for goes
     // through `gh pr merge`, which lands on the PR's base, checked above, or refuses.
-    const held = s ? null : heldIn(entry, prs[0].number, work.branch)
+    const held = s ? null : heldIn(cfg, entry, prs[0].number, work.branch)
     if (held?.problem) { problems.push(`${entry.repo}: ${held.problem}`); continue }
     for (const pr of prs) {
-      const ready = hostFor(entry.org).prReadiness(entry.org, entry.repo, pr.number)
+      const ready = hostFor(entry.org, cfg).prReadiness(entry.org, entry.repo, pr.number)
       const says = unready(ready)
       if (says) problems.push(`${entry.repo}: #${pr.number} (${pr.branch}): ${says}`)
       pr.checked = ready?.head || null
@@ -5610,11 +5624,11 @@ function landStages (cfg, work, branch, flags) {
 
   const numbers = prs => prs.map(pr => `#${pr.number}`).join(', ')
   for (const { entry, stacked } of plans.filter(p => p.stacked && !p.stacked.linked)) {
-    const failed = trackerFailure(() => hostFor(entry.org).linkStack(entry.org, entry.repo, { base: work.branch, urls: stacked.prs.map(pr => pr.url) }))
+    const failed = trackerFailure(() => hostFor(entry.org, cfg).linkStack(entry.org, entry.repo, { base: work.branch, urls: stacked.prs.map(pr => pr.url) }))
     if (failed) die(`${entry.repo}: could not link ${numbers(stacked.prs)} (${failed}) — nothing landed`)
     // Read back rather than trusted, as `--link` does: a stack missing a PR would merge
     // what sits below it without what it was cut on.
-    const made = stageStack(stack, entry, work.branch)
+    const made = stageStack(cfg, stack, entry, work.branch)
     if (made.unknown) die(`${entry.repo}: ${numbers(stacked.prs)} were linked, and GitHub would not list its stacks to say where — nothing landed`)
     if (!made.linked) die(`${entry.repo}: gh stack link ran, and ${numbers(stacked.prs)} are still not one stack — nothing landed`)
   }
@@ -5626,14 +5640,14 @@ function landStages (cfg, work, branch, flags) {
     // takes no head to match, so a push since would land what nothing checked. A window stays,
     // a short one.
     const changed = prs.flatMap(pr => {
-      const ready = hostFor(entry.org).prReadiness(entry.org, entry.repo, pr.number)
+      const ready = hostFor(entry.org, cfg).prReadiness(entry.org, entry.repo, pr.number)
       const says = unready(ready) || (ready.head !== pr.checked ? 'it was pushed to since it was checked' : null)
       return says ? [`#${pr.number} (${pr.branch}): ${says}`] : []
     })
     if (changed.length) die(`${entry.repo}: ${changed.join('; ')} — run it again${landed.length ? ` — ${landed.join('; ')} landed already` : ' — nothing landed'}`)
     const failed = trackerFailure(() => stacked || held
-      ? hostFor(entry.org).mergeStack(entry.org, entry.repo, top.number)
-      : hostFor(entry.org).mergePr(entry.org, entry.repo, top.number, { head: top.checked }))
+      ? hostFor(entry.org, cfg).mergeStack(entry.org, entry.repo, top.number)
+      : hostFor(entry.org, cfg).mergePr(entry.org, entry.repo, top.number, { head: top.checked }))
     if (failed) die(`${entry.repo}: could not land ${numbers(prs)} (${failed})${landed.length ? ` — ${landed.join('; ')} landed already` : ''}`)
     ok(`${entry.repo}: landed ${numbers(prs)} in ${work.branch}`)
     landed.push(`${numbers(prs)} in ${entry.repo}`)
@@ -5645,9 +5659,9 @@ function landStages (cfg, work, branch, flags) {
 // The open GitHub stack a lone stage PR sits in, or null: in none, or GitHub would not list
 // them. `problem` where merging it with that stack would land something else, past the work
 // branch or below the PR.
-function heldIn (entry, number, workBranch) {
+function heldIn (cfg, entry, number, workBranch) {
   let stacks = null
-  trackerFailure(() => { stacks = hostFor(entry.org).stacks(entry.org, entry.repo) })
+  trackerFailure(() => { stacks = hostFor(entry.org, cfg).stacks(entry.org, entry.repo) })
   const held = stacks?.find(s => s.open && s.prs.includes(number))
   if (!held) return null
   const below = held.prs.slice(0, held.prs.indexOf(number)).filter(n => held.openPrs.includes(n))
@@ -5677,10 +5691,10 @@ function unready (ready) {
 // lists, and `unknown` when it would not list them. Null, with no lookup, where fewer than two
 // are open. `rig next` and `rig stage --link` both read it, so the offer and the command never
 // disagree about what there is to link.
-function stageStack (stack, entry, workBranch) {
+function stageStack (cfg, stack, entry, workBranch) {
   if (!stackState(stack, entry.repo, workBranch, [])) return null
   let stacks = null
-  trackerFailure(() => { stacks = hostFor(entry.org).stacks(entry.org, entry.repo) })
+  trackerFailure(() => { stacks = hostFor(entry.org, cfg).stacks(entry.org, entry.repo) })
   return { ...stackState(stack, entry.repo, workBranch, stacks || []), unknown: stacks === null }
 }
 
@@ -6398,7 +6412,7 @@ cmds.close = ({ flags }) => {
     const s = states[i]
     const onWorkBranch = ensureBranchRecord(r, work.branch, r.base)
     if (!verdict.repos[i].merged || !s.pr || onWorkBranch.pr?.number === s.pr.number) return
-    const { record, error } = terminalPr(r, s.pr)
+    const { record, error } = terminalPr(cfg, r, s.pr)
     if (record) onWorkBranch.pr = record
     // Said out loud: a close that could not record looks identical to one that did, and the
     // work is about to lose the worktree its first commit could have been read from.
@@ -6411,7 +6425,7 @@ cmds.close = ({ flags }) => {
   for (const s of stack.filter(s => !s.withdrawn)) {
     for (const r of work.repos.filter(r => s.repos.includes(r.repo))) {
       if (branchRecord(r, s.branch)?.pr) continue
-      const { pr, base, error } = mergedPrRecord(r, s.branch)
+      const { pr, base, error } = mergedPrRecord(cfg, r, s.branch)
       if (pr) ensureBranchRecord(r, s.branch, base).pr = pr
       else if (error) warn(`${r.repo} ${s.branch}: ${error} — not recorded; \`rig backfill --work ${id}\` once GitHub answers again`)
     }
@@ -6737,7 +6751,7 @@ function closeHere (cfg, work, flags) {
 // only once every PR merged; an abandoned or forced
 // close of a work whose PRs all merged touched neither, and reopens. A stored PR is a merged
 // one's terminal facts (decision 60). `ask` answers for a repo the record holds none for.
-function landedPrs (work, ask = () => null) {
+function landedPrs (cfg, work, ask = () => null) {
   if (work.abandonedAt || work.forcedAt || !work.repos.length) return null
   const prs = work.repos.map(r => {
     const number = workBranch(r, work)?.pr?.number ?? ask(r)
@@ -6766,9 +6780,9 @@ cmds.reopen = ({ flags, positional }) => {
   if (open) die(`data root "${open.name}" holds ${id} open already — this closed copy is the one a move left behind`)
   // A close can land a work and still fail to record a PR, warning `rig backfill`; GitHub is
   // asked for that repo's, and a GitHub that will not say refuses rather than guesses.
-  const landed = landedPrs(work, r => {
+  const landed = landedPrs(cfg, work, r => {
     let pr = null
-    const error = trackerFailure(() => { pr = hostFor(r.org).prForBranch(r.org, r.repo, work.branch) })
+    const error = trackerFailure(() => { pr = hostFor(r.org, cfg).prForBranch(r.org, r.repo, work.branch) })
     if (error) die(`GitHub would not say whether ${r.repo}'s PR merged (${error}), and ${id}'s close may have landed it — run this again once GitHub answers`)
     return pr?.state === 'MERGED' ? pr.number : null
   })
@@ -6822,7 +6836,7 @@ function reopenWriteBack (cfg, work, stopped) {
     }
     const tracker = trackerProviders()[route.kind]
     const notCommented = tracker.can.close
-      ? trackerFailure(() => tracker.comment(key, body(mayLinkOn(tracker, key))))
+      ? trackerFailure(() => tracker.comment(key, body(mayLinkOn(cfg, tracker, key))))
       : trackerFailure(() => tracker.comment(key, withFooter(body(true), footerFor(tracker, route.config)), route))
     if (notCommented) warn(`${key}: could not comment (${notCommented})`)
     else step(`commented on ${key}`)
@@ -6854,15 +6868,16 @@ cmds.tidy = ({ flags }) => {
       }
       seen.add(id)
       // `--data` only where the rule cannot place the work by itself (decision 191).
-      if (leftHere(cfg, work, loc.roots)) leftovers.push({ work, root: rootHoldingWork(loc.roots, id).name ? null : name })
+      // Its repos are on the hosts the root holding its record names, whichever root is chosen.
+      if (leftHere(cfg, work, loc.roots)) leftovers.push({ work, root: rootHoldingWork(loc.roots, id).name ? null : name, hosts: (readOrg(rootLoc) ?? {}).host })
     }
   }
   sayUnreadable(unreadable)
   if (!leftovers.length) return ok('nothing to tidy — no closed work has a folder on this machine')
 
   let notCleared = 0
-  for (const { work, root } of leftovers) {
-    const { blockers, cleared } = clearLeftover(cfg, work, { dryRun })
+  for (const { work, root, hosts } of leftovers) {
+    const { blockers, cleared } = clearLeftover({ ...cfg, host: hosts }, work, { dryRun })
     if (blockers.length) {
       notCleared++
       const data = root ? ` --data ${root}` : ''
@@ -6938,7 +6953,7 @@ cmds.backfill = ({ flags }) => {
       for (const b of entry.branches) {
         const already = !!b.pr
         if (already && !flags.force) continue
-        const { pr, error } = mergedPrRecord(entry, b.branch)
+        const { pr, error } = mergedPrRecord(cfg, entry, b.branch)
         if (error) { unresolved.push(`${id}/${entry.repo} ${b.branch}: ${error}`); continue }
         if (!pr) continue   // not terminal — nothing to store, nothing to report
         b.pr = pr
