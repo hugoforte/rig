@@ -17,12 +17,13 @@ export function keyFilePath (named, { home, dir }) {
 // The value of `name` in a dotenv file's text, or null when the file has no such line or still
 // holds the CHANGE_ME placeholder a secrets tool writes before the real value is placed.
 export function dotenvValue (text, name) {
-  const line = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*(.*?)\\s*$`)
+  // The value keeps its leading whitespace until the comment is cut, so `NAME= # note` is empty.
+  const line = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`)
   for (const l of String(text).split(/\r?\n/)) {
     const m = line.exec(l)
     if (!m) continue
     // A quoted value is what the quotes hold; a bare one ends at a ` #` comment, as dotenv reads it.
-    const quoted = /^(['"])(.*?)\1/.exec(m[1])
+    const quoted = /^\s*(['"])(.*?)\1/.exec(m[1])
     const value = (quoted ? quoted[2] : m[1].replace(/\s+#.*$/, '')).trim()
     return value && value !== 'CHANGE_ME' ? value : null
   }
