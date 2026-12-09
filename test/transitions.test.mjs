@@ -72,6 +72,15 @@ test('walkTransitions: from a status on the path, the next state must be offered
   assert.deepEqual(t.moves, [])
 })
 
+test('walkTransitions: a ticket someone else moves during the walk stops it, not moved back from where it went', () => {
+  const t = ticket('To Do', HOP_WORKFLOW)
+  // Done -> In Review is offered, so a stale plan would take the ticket back.
+  const io = { ...t.io, move: o => { t.io.move(o); if (o.to === 'In Progress') t.io.move({ id: 'automation', to: 'Done' }) } }
+  assert.deepEqual(walkTransitions('PROJ-1', { transitions: { landed: ['To Do', 'In Progress', 'In Review'] } }, 'landed', io),
+    { from: 'To Do', to: 'Done', hops: ['In Progress'], stays: 'PROJ-1 went to Done while rig moved it, after In Progress, so rig stopped there' })
+  assert.deepEqual(t.moves, ['id-In Progress', 'automation'])
+})
+
 test('walkTransitions: rig moves forward only, so a ticket a later moment maps is past and stays', () => {
   const review = ticket('In Review', HOP_WORKFLOW)
   assert.deepEqual(walkTransitions('PROJ-1', MAP, 'started', review.io),

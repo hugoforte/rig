@@ -1811,7 +1811,7 @@ function moveTicket (m) {
   }
   if (moved.stays) {
     step(moved.stays)
-    return `rig left this ${m.tracker.noun} in ${moved.from}: move it yourself if it belongs in ${target}.`
+    return `rig left this ${m.tracker.noun} in ${moved.to}: move it yourself if it belongs in ${target}.`
   }
   if (!moved.hops.length) step(`${m.key} is already in ${moved.to}`)
   else step(`moved ${m.key}: ${[moved.from, ...moved.hops].join(' -> ')}`)

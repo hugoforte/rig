@@ -128,7 +128,8 @@ export function planTransition (key, config, moment, current) {
 // is to the next state on the path, which the tracker must offer: a walk never jumps past a state
 // the org named. A step it does not offer is a TrackerError naming where the ticket is and what it
 // could reach. Answers { from, to, hops, stays }: the status it was in, the one it is in, each it
-// moved to, and, where it was left alone, the line that says so.
+// moved to, and, where it was left alone or someone else moved it during the walk, the line that
+// says so.
 export function walkTransitions (key, config, moment, { status, offered, move }) {
   const current = status()
   const from = current.name
@@ -138,6 +139,13 @@ export function walkTransitions (key, config, moment, { status, offered, move })
   let at = from
   const hops = []
   for (const next of plan.remaining) {
+    // Each hop after the first reads the status again: a ticket a person or the tracker's
+    // automation moved meanwhile is left where it went, since what Jira offers from there may
+    // lead back. The read narrows the race; the tracker offers no move conditional on a status.
+    if (hops.length) {
+      const now = status().name
+      if (!same(now, at)) return { from, to: now, hops, stays: `${key} went to ${now} while rig moved it, after ${at}, so rig stopped there` }
+    }
     const options = offered()
     const t = options.find(o => same(o.to, next))
     if (!t) {
