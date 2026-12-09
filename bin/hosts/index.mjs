@@ -18,7 +18,9 @@
 //   createPr, editPr                        pull requests written
 //   prReview, prReadiness, mergeQueue       review threads, readiness and the checks rollup
 //   mergePr, mergeStack                     merges
-//   stacks, stackTool, linkStack, labels    stacks and labels
+//   stacks, linkStack, labels               stacks and labels
+//   stackTool(command)   whether this machine's stack tool is installed and has `command`: a
+//                        fact of the machine, not of any repo, so the core asks it of `host()`
 //   pagesSite, putPage, commitExists        the Pages site a reading page is published to
 // The calls carry the adapter's contract unchanged: what each answers, and which throw a
 // TrackerError when the host could not say (bin/github.mjs's header).

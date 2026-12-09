@@ -5523,9 +5523,9 @@ function linkStages (cfg, work, branch, flags) {
     const numbers = s.prs.map(pr => `#${pr.number}`).join(', ')
     if (s.linked) { step(`${entry.repo}: already GitHub stack #${s.stack.number}`); sayStackMerge(s.stack.number); continue }
     // Asked once, at the first repo that needs it, and said once; every later repo is still
-    // reported, and none of them can be linked either.
+    // reported, and none of them can be linked either. The stack tool is this machine's.
     if (!tool) {
-      const failed = trackerFailure(() => { tool = hostFor(entry.org, cfg).stackTool() })
+      const failed = trackerFailure(() => { tool = host().stackTool() })
       if (failed) tool = 'unasked'
       if (failed) warn(`could not ask gh about gh stack (${failed})`)
       else if (tool === 'missing') warn('gh stack is not installed — `gh extension install github/gh-stack`; the base branches already carry the stack')
