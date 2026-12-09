@@ -9,7 +9,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { remotesOnGitHub, remotesInDirectory, worktrees } from '../bin/worktrees.mjs'
+import { remotesInDirectory, worktrees } from '../bin/worktrees.mjs'
 import { RigError } from '../bin/errors.mjs'
 import { NO_PROMPT_ENV } from '../bin/remote-env.mjs'
 import { worktreesFixture } from './worktrees-fixture.mjs'
@@ -18,10 +18,6 @@ const f = worktreesFixture('rig-worktrees-')
 const { tmp, remotesDir, mirrorRoot, run, git, gitMust, trees, said, mirrorOf, remoteOf, workDir, publish, pushToRemote } = f
 beforeEach(f.reset)
 after(f.cleanup)
-
-test('the production adapter resolves a repo to its github.com clone URL', () => {
-  assert.equal(remotesOnGitHub().url('acme', 'billing'), 'https://github.com/acme/billing.git')
-})
 
 test('cut mirrors the repo on first use and cuts a worktree on the work branch', () => {
   publish('acme', 'billing')

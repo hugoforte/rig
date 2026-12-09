@@ -56,6 +56,22 @@ _Avoid_: issue, story, work item (those are tracker-specific names for the same 
 A ticket's identifier: `PROJ-42` for Jira and Linear alike, `owner/repo#7` for GitHub. The `PROJ-42` shape says nothing about which tracker holds it; the org's tracker does. Only that shape goes in a branch name.
 _Avoid_: ticket number, id
 
+**Provider**:
+The module that speaks for one kind of tracker, behind the one port every tracker implements (`bin/providers/`, ADR 0006). It declares what the tracker can do (`can`) and does it over its adapter; nothing outside it names the kind.
+_Avoid_: plugin, integration, driver
+
+**Host**:
+Where an org's repos live and their pull requests are reviewed and merged, behind the one port every host implements (`bin/hosts/`, ADR 0006). GitHub is the only one, and the default when `rig.json` names no `host.<org>`. Not an agent host, which is where agent sessions run.
+_Avoid_: forge, remote, platform
+
+**Way in**:
+How rig reaches an org's tracker, named by `via` in `rig.json`: `twg` or `rest` for Jira, the default when `via` is absent being the first the provider lists. The provider picks its adapter by it.
+_Avoid_: backend, transport, client
+
+**Transition**:
+A move of a ticket to another state in its tracker's workflow. rig makes one only where the org maps one of rig's moments (`started`, `prOpened`, `landed`) to its own state names in `tracker.<org>.transitions` (ADR 0007); otherwise it comments and leaves the state alone.
+_Avoid_: status change, workflow step
+
 **Declined ticket**:
 The recorded decision that a work in a tracked org deliberately has no ticket. Distinct from a work whose tickets are merely absent.
 _Avoid_: ticketless, none
@@ -81,7 +97,7 @@ The record an agent host keeps of one session: what was said and done in it. A w
 _Avoid_: log (a commit log is something else), chat, history
 
 **Reader**:
-The one module that knows an agent host's session files, under `readers/`: it says where and when a session ran and what it did, and gives the session as rig's events. `bin/` knows no host; a machine names a reader for each place its hosts keep sessions.
+The one module that knows an agent host's session files, under `readers/`: it says where and when a session ran and what it did, and gives the session as rig's events. `bin/` knows no agent host; a machine names a reader for each place its hosts keep sessions.
 _Avoid_: adapter, parser, plugin
 
 **Extract**:

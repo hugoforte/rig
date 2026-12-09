@@ -28,8 +28,10 @@ import { makeInstall, readJson } from './harness.mjs'
 // tracker is `none` so no test has to decide about a ticket it is not testing.
 //
 // `prefix` names the temp directory, so a failing run says which file left it behind.
-export function billingInstall (prefix) {
+// `extra` adds to what the installation is made with, such as an in-memory Linear.
+export function billingInstall (prefix, extra = {}) {
   const m = makeInstall({
+    ...extra,
     // Every file in this family is about a record, a branch or a line of output, so their
     // runs happen in the test's own process.
     inProcess: true,

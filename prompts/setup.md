@@ -39,10 +39,30 @@ its tree is one `git add` from a leak. `doctor` reports that layout as not set u
 Propose the ones `gh` can see that look like work.
 
 **C. Tracker, per org** — *create and local only.* GitHub Issues (`owner/repo` that holds
-them), Jira (project key, upper case; rig reaches Jira through `twg`, which must be on PATH),
-Linear (team key, upper case, the prefix of its issue keys; rig reaches Linear with a personal API
-key, from `LINEAR_API_KEY` or the dotenv file `rig.local.json`'s `linear.keyFile` names), or none.
-Never ask for a Linear key in chat: say where it goes and let the user put it there.
+them), Jira (project key, upper case), Linear (team key, upper case, the prefix of its issue
+keys; rig reaches Linear with a personal API key, from `LINEAR_API_KEY` or the dotenv file
+`rig.local.json`'s `linear.keyFile` names), or none.
+For a Jira org, also ask how rig should reach Jira; it is the org's `via` in rig.json:
+- `twg` (the default): the `twg` CLI, 1.3 or newer, on PATH; twg keeps the site and the login
+  itself. `--tracker org=jira:KEY` or `org=jira+twg:KEY`.
+- `rest`: Jira Cloud's REST API, nothing installed. It needs the site (`acme.atlassian.net`,
+  `site` in rig.json) and, on each machine, an Atlassian account email and API token (made at
+  id.atlassian.com): `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or a dotenv file
+  holding both that `rig.local.json`'s `jira.keyFile` names. `--tracker org=jira+rest:KEY@site`.
+  A site outside Atlassian Cloud (not `<name>.atlassian.net` or `<name>.jira.com`) gets the
+  token only once each machine lists it in `rig.local.json`'s `jira.sites`.
+Never ask for a Linear key or a Jira token in chat: say where it goes and let the user put it
+there.
+For a Jira or Linear org, also ask whether rig should move its tickets (ADR 0007), and leave
+it unset unless the user wants it: with no map, rig only comments. If yes, ask for the org's own
+state names at each of rig's moments it wants, and write them as `transitions` in the org's
+tracker entry: `started` (a work binds the ticket), `prOpened` (the work's PR opens), `landed`
+(every PR merged at `rig close`). rig moves a ticket forward only, so list the states in the
+order a ticket passes them. A value is one state, or a list for a workflow that needs hops, each
+state named once:
+`"transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }`.
+Leave `landed` out where the tracker's own automation already moves a ticket on merge. `rig doctor`
+then shows the map under the org's tracker line.
 
 **D. Identity** — every path. The commit email for org repos, per machine. A personal org
 keeps the global default.

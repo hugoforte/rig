@@ -458,7 +458,8 @@ test('--field name=value,... overrides the org\'s configured default', () => {
   assert.equal(r.code, 0, r.out)
   const record = readJson(path.join(dataRoot, 'work', 't6', 'work.json'))
   const issue = twg().issues[record.tickets[0]]
-  assert.equal(issue.fields.customfield_10058, '5')
+  // A --field value that reads as JSON is that JSON; twg's argument is `customfield_10058=5` either way.
+  assert.equal(issue.fields.customfield_10058, 5)
 })
 
 // A dry run, so no GitHub issue is made to move the numbering the tests below rely on.
@@ -736,14 +737,15 @@ test('a fetch that fails (remote unreachable) says so, rather than calling it a 
   }
 })
 
-test('close comments on a Jira ticket and never transitions it', () => {
+test('close comments on a Jira ticket and does not move it when the org maps no transitions', () => {
   const r = rig(['close', '--work', 't5'])
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /commented on PROJ-1/)
   const issue = twg().issues['PROJ-1']
   assert.equal(issue.comments.length, 1)
   assert.match(issue.comments[0], /No repos were attached/)
-  assert.match(issue.comments[0], /rig does not transition Jira tickets/)
+  assert.match(issue.comments[0], /rig does not move this ticket: move it yourself\./)
+  assert.equal(issue.status, undefined, 'never moved')
 })
 
 test('an old-shaped record (jiraKeys, stored path) is read and migrated on save', () => {

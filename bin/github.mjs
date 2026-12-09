@@ -47,8 +47,10 @@
 // prReview has no not-found answer, so its null only ever means GitHub would not say, and
 // its one caller reads it so.
 //
-// createIssue, commentIssue and closeIssue are the tracker operations: what rig does to
-// a ticket. bin/jira.mjs presents the same operations for Jira under its own names.
+// Two ports stand on this one adapter. createIssue, commentIssue and closeIssue are the tracker
+// operations, what rig does to a ticket, and bin/providers/github.mjs reaches them; every other
+// call but pullsForCommit is the VCS host's, and bin/hosts/github.mjs reaches it. pullsForCommit
+// is bin/release-gather.mjs's, which uses this adapter directly.
 import { spawnSync } from 'node:child_process'
 import { TrackerError } from './errors.mjs'
 import { jsonCliHelpers, cliRunner } from './cli.mjs'
@@ -97,11 +99,13 @@ export function githubViaGh ({ exec = spawnGh } = {}) {
     refused(args, r)
   }
 
+  // Asked once per adapter: the host's own check and the GitHub tracker's ask the same question.
+  let authed
   return {
     auth () {
+      if (authed) return authed
       const r = exec(['auth', 'status'])
-      if (r.error) return 'missing'
-      return r.status === 0 ? 'ok' : 'unauthenticated'
+      return (authed = r.error ? 'missing' : r.status === 0 ? 'ok' : 'unauthenticated')
     },
     repo (org, name) {
       const out = unless404(['api', `repos/${org}/${name}`, '--jq', '{name,language,visibility}'])

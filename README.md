@@ -56,7 +56,7 @@ flowchart LR
 
 Everything committed is worth keeping. Everything under the work root can be deleted tonight. That split is the whole design; [DESIGN.md](./DESIGN.md) says why, and its §3 has the layout path by path.
 
-rig reads its config from two files and no others: `rig.json` in the data root is the org half, committed and shared (orgs, trackers, the freshness policy, the record-format stamp); `rig.local.json` beside the tool is the machine half, gitignored (the roots, identities, secrets sources, a per-machine freshness override, where the agent hosts keep their sessions). The data root is never the tool's own checkout — knowledge inside a public tree is one `git add` from a leak, and `rig doctor` reports that layout as not set up.
+rig reads its config from two files and no others: `rig.json` in the data root is the org half, committed and shared (orgs, trackers, each org's VCS host (GitHub unless it names one), the freshness policy, the record-format stamp); `rig.local.json` beside the tool is the machine half, gitignored (the roots, identities, secrets sources, a per-machine freshness override, where the agent hosts keep their sessions). The data root is never the tool's own checkout — knowledge inside a public tree is one `git add` from a leak, and `rig doctor` reports that layout as not set up.
 
 ### A work's life
 
@@ -119,7 +119,7 @@ rig init --data-root C:\rig-data --work-root C:\w --orgs your-org --tracker your
 rig doctor
 ```
 
-`init` creates the data root as a git checkout with a first commit, writes `rig.local.json` in the clone beside `package.json` (gitignored: the paths, your identity per org), creates the work root, and sets `core.longpaths` so deep `node_modules` paths do not break. `your-org` is a GitHub org or user; `--tracker your-org=none` means no ticket system yet. Re-running `init` is safe. `doctor` should come back clean. Without `--work-root`, `init` picks `D:\w` when a D: drive exists and `~\w` otherwise.
+`init` creates the data root as a git checkout with a first commit, writes `rig.local.json` in the clone beside `package.json` (gitignored: the paths, your identity per org), creates the work root, and sets `core.longpaths` so deep `node_modules` paths do not break. `your-org` is a GitHub org or user; `--tracker your-org=none` means no ticket system yet. A Jira org is `your-org=jira:PROJ` (through twg) or `your-org=jira+rest:PROJ@acme.atlassian.net` (through Jira Cloud's REST API; see the prerequisites for its token). Re-running `init` is safe. `doctor` should come back clean. Without `--work-root`, `init` picks `D:\w` when a D: drive exists and `~\w` otherwise.
 
 ```powershell
 rig new my-first-work --title "Trying rig"     # no prompt; a brief may be piped in
@@ -152,10 +152,14 @@ Everything from here down is detail. Nothing above needs it.
 - Node 18.17 or newer on the 18 line, or 20.3 or newer (DESIGN.md decision 122 says why those).
 - `git` 2.38 or newer, for `git merge-tree --write-tree` and `git rebase --update-refs`. The install scripts refuse an older one.
 - `gh`, logged in (`gh auth login`). rig uses it to find repos, read PR state and open issues.
-- `twg` on PATH, only for an org whose tickets live in Jira. GitHub-only setups never need it.
+- For an org whose tickets live in Jira, one of two ways in, chosen per org as `via` in `rig.json`:
+  - `twg` 1.3 or newer on PATH (the default, `"via": "twg"` or no `via`), which keeps the site and login itself;
+  - or Jira Cloud's REST API (`"via": "rest"`, with `"site": "acme.atlassian.net"`), nothing installed: an Atlassian account email and API token, as `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or `"jira": { "keyFile": "<path>" }` in `rig.local.json` naming a dotenv file with both lines. The token stays on the machine and is never printed. rig sends it only to an Atlassian Cloud site (`<name>.atlassian.net` or `<name>.jira.com`), or to a host this machine lists in `"jira": { "sites": ["jira.example.com"] }` in `rig.local.json`, since anyone who can push the data root can change `site` in `rig.json`.
+
+  GitHub-only setups need neither.
 - A Linear personal API key, only for an org whose tickets live in Linear: `LINEAR_API_KEY` in the environment, or `"linear": { "keyFile": "<path>" }` in `rig.local.json`, naming a dotenv file with a `LINEAR_API_KEY=` line. rig talks to Linear's GraphQL API itself, so nothing is installed for it.
 
-No need to verify them by hand: `rig doctor` checks all of these once rig is installed. Windows is the first-class platform; Linux and macOS run the same code and the same tests.
+No need to verify them by hand: `rig doctor` checks all of these once rig is installed. It says each org's tracker, what rig can do there and whether its tool or key is here, one line each (`acme: tracker Jira PROJ via twg, can: fetch, create, comment, transition`, then `✓ acme: twg 1.3.3`, or the fix, and `acme: transitions started -> In Progress, landed -> Done` where the org maps them). Windows is the first-class platform; Linux and macOS run the same code and the same tests.
 
 ### Install, in full
 
@@ -208,6 +212,14 @@ rig init --tracker your-org=github:your-org/planning     # or your-org=jira:PROJ
 ```
 
 A ticket is told in the tracker its org keeps, never the one its key looks like: `ABC-123` is a Jira key and a Linear key alike. A key whose prefix an org claims (a Jira `project`, a Linear `team`) goes to that org's tracker; any other `ABC-123` key goes to the one kind of tracker the work's orgs keep; an `owner/repo#7` key is always GitHub's. An org whose tracker is `none` has its tickets passed over at `rig close` in one line, and nothing is sent.
+
+rig comments on a ticket and leaves its state alone, unless the org asks it to move tickets. A Jira or Linear org opts in with `transitions` in its `rig.json` tracker entry, mapping rig's moments to its own state names: `started` when `rig new` or `rig ticket` binds a ticket, `prOpened` when `rig pr` opens a pull request, `landed` when `rig close` finds every PR merged (not an abandoned close, nor one forced past an unmerged PR). A value is a state, or a list of states walked in order where the workflow has no direct step:
+
+```json
+"transitions": { "started": ["To Do", "In Progress"], "prOpened": "In Review", "landed": "Done" }
+```
+
+rig finds each step by the next state's name among those the tracker offers, stores no ids, and says what moved (`moved PROJ-1: To Do -> In Progress`). It moves forward only: a ticket someone already took further is left where it is. A ticket another open work carries is not moved, a move that fails is a warning and the command goes on, and `--dry-run` lists the moves it would make. Where rig did not move a ticket at the close, its comment's last line says why, or when rig does move that org's tickets. A map with a problem never blocks a ticket: `rig doctor` warns with it. Leave `landed` out where the tracker's own automation closes tickets on merge. See [ADR 0007](docs/adr/0007-opt-in-ticket-transitions.md).
 
 ### Joining a team
 

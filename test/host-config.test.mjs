@@ -1,0 +1,82 @@
+// rig.json's `host.<org>`, end to end: the VCS host an org's repos live on (docs/adr/0006,
+// "The host is a port too"). An org that names none is on the default host; one that names a
+// host rig does not know is a problem doctor counts, and a refusal at the first call that
+// reaches that host.
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { billingInstall } from './billing-install.mjs'
+
+const m = billingInstall('rig-host-config-')
+const { dataRoot, rig, cleanup } = m
+after(cleanup)
+
+const rigJson = path.join(dataRoot, 'rig.json')
+const original = fs.readFileSync(rigJson, 'utf8')
+const withHost = (host, fn) => {
+  fs.writeFileSync(rigJson, JSON.stringify({ ...JSON.parse(original), host }, null, 2))
+  try { return fn() } finally { fs.writeFileSync(rigJson, original) }
+}
+
+test('an org with no host in rig.json is on GitHub, and doctor says nothing of its host', () => {
+  const r = rig(['doctor'])
+  assert.doesNotMatch(r.out, /host\.acme/)
+  const named = withHost({ acme: { kind: 'github' } }, () => rig(['doctor']))
+  assert.doesNotMatch(named.out, /host\.acme/)
+})
+
+test('a host kind rig does not know has doctor warn, naming the org and rig.json', () => {
+  const r = withHost({ acme: { kind: 'paper' } }, () => rig(['doctor']))
+  assert.match(r.out, /! acme: host\.acme in rig\.json names "paper", which is not a host rig knows \(github\)/)
+})
+
+test('doctor warns of a host map that is not one, a kind of its own, and an org nobody lists', () => {
+  const list = withHost(['github'], () => rig(['doctor']))
+  assert.match(list.out, /! host in rig\.json is a list, not a map of org to \{ "kind": … \}/)
+  assert.doesNotMatch(list.out, /acme: host in rig\.json/, 'said once for the map, not again for each org')
+  const stray = withHost({ kind: 'github', beta: { kind: 'github' } }, () => rig(['doctor']))
+  assert.match(stray.out, /! host in rig\.json has a "kind" of its own/)
+  assert.match(stray.out, /! host\.beta in rig\.json is for an org rig\.json does not list in "orgs"/)
+})
+
+test('host.<org> is read without case: ACME names acme\'s host', () => {
+  const r = withHost({ ACME: { kind: 'paper' } }, () => rig(['doctor']))
+  assert.match(r.out, /! acme: host\.ACME in rig\.json names "paper", which is not a host rig knows/)
+  assert.doesNotMatch(r.out, /does not list in "orgs"/)
+})
+
+test('rig pr refuses a work with one org on a host rig does not know before it opens any PR', () => {
+  // A second org, beta, with a repo of its own beside acme's billing.
+  const ledger = path.join(m.remotesDir, 'beta', 'ledger.git')
+  fs.mkdirSync(path.dirname(ledger), { recursive: true })
+  m.gitMust(m.tmp, 'clone', '-q', '--bare', m.bare('billing'), ledger)
+  const state = m.github()
+  state.repos['beta/ledger'] = { language: '', visibility: 'private', prs: [] }
+  m.setGithub(state)
+  const orgs = JSON.parse(original).orgs
+  fs.writeFileSync(rigJson, JSON.stringify({ ...JSON.parse(original), orgs: [...orgs, 'beta'] }, null, 2))
+  const plain = fs.readFileSync(rigJson, 'utf8')
+  try {
+    assert.equal(rig(['new', 'two-orgs', '--type', 'feat', '--no-ticket']).code, 0)
+    for (const repo of ['billing', 'beta/ledger']) {
+      const r = rig(['attach', repo, '--work', 'two-orgs'])
+      assert.equal(r.code, 0, r.out)
+      const dest = path.join(m.workRoot, 'two-orgs', repo.split('/').at(-1))
+      m.commitWork(dest, `two-orgs: ${repo}`)
+      m.gitMust(dest, 'push', '-q', '-u', 'origin', 'HEAD')
+    }
+    fs.writeFileSync(rigJson, JSON.stringify({ ...JSON.parse(plain), host: { beta: { kind: 'paper' } } }, null, 2))
+    const r = rig(['pr', '--work', 'two-orgs'])
+    assert.notEqual(r.code, 0)
+    assert.match(r.out, /host\.beta in rig\.json names "paper", which is not a host rig knows/)
+    assert.deepEqual(m.github().repos['acme/billing'].prs.filter(p => p.branch === 'feat/two-orgs'), [], 'no PR opened on acme either')
+  } finally { fs.writeFileSync(rigJson, original) }
+})
+
+test('a host kind rig does not know is refused at the first call that reaches the org\'s host', () => {
+  const r = withHost({ acme: { kind: 'paper' } }, () => rig(['page', 'https://github.com/acme/billing/pull/1']))
+  assert.notEqual(r.code, 0)
+  assert.match(r.out, /host\.acme in rig\.json names "paper", which is not a host rig knows/)
+})

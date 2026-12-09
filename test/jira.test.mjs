@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { twgViaCli, twgInMemory } from '../bin/jira.mjs'
-import { resolveJiraFields } from '../bin/rig.mjs'
+import { resolveJiraFields } from '../bin/providers/jira.mjs'
 import { makeInstall, readJson } from './harness.mjs'
 
 const canned = reply => {
@@ -21,9 +21,50 @@ const canned = reply => {
   return { calls, twg: twgViaCli({ exec }) }
 }
 
-test('twg adapter: present is false when twg cannot be spawned, true otherwise', () => {
-  assert.equal(twgViaCli({ exec: () => ({ error: new Error('ENOENT') }) }).present(), false)
-  assert.equal(canned(() => '1.1.0').twg.present(), true)
+test('twg adapter: version reads the number out of whatever twg --version prints, and is null without twg', () => {
+  assert.equal(twgViaCli({ exec: () => ({ error: new Error('ENOENT') }) }).version(), null)
+  assert.deepEqual(canned(() => 'twg version 1.3.3 (abc123)\n').twg.version(), { text: '1.3.3', parts: [1, 3, 3] })
+  assert.deepEqual(canned(() => '2.0\n').twg.version(), { text: '2.0', parts: [2, 0, 0] })
+  assert.deepEqual(canned(() => 'dev build\n').twg.version(), { text: 'dev build', parts: null })
+  assert.equal(twgInMemory({ present: false }).version(), null)
+  assert.deepEqual(twgInMemory({ version: '1.1.0' }).version().parts, [1, 1, 0])
+})
+
+test('twg adapter: a twg --version that exits non-zero is a failure, said by its stderr', () => {
+  const broken = canned(() => ({ code: 1, err: 'twg: config file is corrupt\nsee twg doctor\n' })).twg.version()
+  assert.deepEqual(broken, { text: 'twg: config file is corrupt', parts: null, failed: true })
+  assert.deepEqual(canned(() => ({ code: 0, err: 'twg 1.3.4\n' })).twg.version(), { text: '1.3.4', parts: [1, 3, 4] }, 'a version printed on stderr is read too')
+})
+
+// In the shape of twg 1.4.7's answers to `get --fields status` and `transitions query`, every
+// key, id and name invented. What `transition` answers was not read: no real ticket was moved.
+test('twg adapter: status and transitions read twg 1.4.7 answers, and a transition is made by id', () => {
+  const { calls, twg } = canned(args => {
+    if (args[2] === 'get') return JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.get', data: [{ id: '10001', key: 'PROJ-7', status: { name: 'Backlog', id: '1', statusCategory: { key: 'new', name: 'To Do' } }, url: 'https://acme.atlassian.net/browse/PROJ-7' }] })
+    if (args[2] === 'transitions') {
+      return JSON.stringify({ apiVersion: 'v2', command: 'jira.workitem.transitions', request: { idOrKey: 'PROJ-7' }, data: { transitions: [
+        { id: '11', name: 'Park', toName: 'Parked', category: 'To Do' },
+        { id: '21', name: 'Ready', toName: 'To Do', category: 'To Do' },
+      ] } })
+    }
+    return '{}'
+  })
+  assert.deepEqual(twg.status('PROJ-7'), { name: 'Backlog', initial: true })
+  assert.deepEqual(twg.transitions('PROJ-7'), [{ id: '11', to: 'Parked' }, { id: '21', to: 'To Do' }])
+  twg.transition('PROJ-7', '21')
+  assert.deepEqual(calls, [
+    ['jira', 'workitem', 'get', 'PROJ-7', '-o', 'json', '--output-summary', 'none', '--fields', 'status'],
+    ['jira', 'workitem', 'transitions', 'query', '--id', 'PROJ-7', '-o', 'json', '--output-summary', 'none'],
+    ['jira', 'workitem', 'transition', '--id', 'PROJ-7', '--transition-id', '21', '-o', 'json', '--output-summary', 'none'],
+  ])
+  assert.throws(() => canned(() => '{"data":{}}').twg.transitions('PROJ-7'), /could not read PROJ-7's transitions from twg's JSON/)
+  const started = canned(() => JSON.stringify({ data: [{ status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } }] })).twg
+  assert.deepEqual(started.status('PROJ-7'), { name: 'In Progress', initial: false })
+})
+
+test('twg adapter: a transition with no toName is not taken to lead where its own name says', () => {
+  const { twg } = canned(() => JSON.stringify({ data: { transitions: [{ id: '31', name: 'Done' }] } }))
+  assert.throws(() => twg.transitions('PROJ-7'), /could not read where transition 31 \(Done\) of PROJ-7 leads, from twg's JSON/)
 })
 
 test('twg adapter: getIssue reads summary and description from the issue fields', () => {
@@ -356,13 +397,13 @@ test('in-memory adapter: fieldMetadata, projectComponents and activeSprintId rea
 
 test('in-memory adapter: present false makes every call fail like a missing twg', () => {
   const twg = twgInMemory({ ...world(), present: false })
-  assert.equal(twg.present(), false)
+  assert.equal(twg.version(), null)
   assert.throws(() => twg.getIssue('KTLO-1'), /twg not found on PATH/)
 })
 
 // ------------------------------------------------- rig.json fields -> what twg is given
 //
-// `resolveJiraFields` is bin/rig.mjs's, but everything it asks about is this module's
+// `resolveJiraFields` is the Jira provider's, but everything it asks about is this module's
 // interface, so it is exercised here against the in-memory adapter. The create-metadata
 // table below is the shape a real Jira answers with: custom fields only. No system field
 // is ever in it (hugoforte/rig#45 — 31 entries for KTLO/Story, every one a

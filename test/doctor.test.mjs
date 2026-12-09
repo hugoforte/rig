@@ -39,7 +39,6 @@ const snap = (over = {}) => ({
   rig: { recordFormat: 3, root: 'C:\\rig', mark: 'v3.4.0' },
   freshness: { behind: 0, upstream: 'origin/main' },
   gh: 'ok',
-  jira: { needed: false, present: false },
   gitConfig: { longpaths: 'true', symlinks: 'false' },
   workRoot: { path: 'C:\\w', exists: true, entries: [] },
   mirrorRoot: { path: 'C:\\w\\.mirrors', exists: true },
@@ -128,10 +127,87 @@ test('gh absent and gh unauthenticated are different sentences', () => {
   assert.match(only(doctorFindings(snap({ gh: 'unauthenticated' })), /gh authenticated/).says, /PR state and org resolution will not work/)
 })
 
-test('twg is only asked about when an org actually tracks in Jira', () => {
-  assert.equal(matching(doctorFindings(snap()), /twg present/).length, 0)
-  const found = doctorFindings(snap({ jira: { needed: true, present: false } }))
-  assert.match(only(found, /twg present/).says, /Jira ticket creation, fetch and write-back will not work/)
+// An org as doctorRoot gathers it, tracking in what `tracker` and `provider` say.
+const org = (tracker, provider = null, untracked = null, name = 'acme') =>
+  ({ org: name, identity: { email: 'a@b', source: 'rig' }, tracker, provider, untracked, unknownKind: null })
+const withOrgs = (...orgs) => snap({ dataRoots: [root({ orgs })] })
+const jiraProvider = check => ({ label: 'Jira', via: 'twg', can: ['fetch', 'create', 'comment'], check })
+const noTwg = { ok: false, tool: 'twg', line: 'twg not found on PATH', fix: 'install twg: Jira ticket creation, fetch and write-back need it' }
+
+test('a tool two orgs share counts its failure once, every org still naming it', () => {
+  const jira = { kind: 'jira', project: 'PROJ' }
+  const found = doctorFindings(withOrgs(org(jira, jiraProvider(noTwg)), org(jira, jiraProvider(noTwg), null, 'beta')))
+  assert.equal(matching(found, /twg not found/).length, 2)
+  assert.equal(problemCount(found), 1)
+  const twoRoots = doctorFindings(snap({ dataRoots: [
+    root({ name: 'one', orgs: [org(jira, jiraProvider(noTwg))] }),
+    root({ name: 'two', orgs: [org(jira, jiraProvider(noTwg), null, 'beta')] }),
+  ] }))
+  assert.equal(problemCount(twoRoots), 1, 'once per run, across roots too')
+})
+
+test('an org tracking in GitHub leaves gh to the host line, said once', () => {
+  const gh = { label: 'GitHub', via: 'gh', can: ['create', 'comment', 'close'], check: { ok: false, tool: 'gh', line: 'gh is not authenticated', fix: 'run gh auth login' } }
+  const found = doctorFindings(snap({ gh: 'unauthenticated', dataRoots: [root({ orgs: [org({ kind: 'github', repo: 'acme/billing' }, gh)] })] }))
+  assert.equal(matching(found, /gh is not authenticated|gh authenticated/).length, 1, says(found))
+  assert.equal(problemCount(found), 1)
+})
+
+test('an org shows every act its tracker declares, create options included', () => {
+  const found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' },
+    { label: 'Jira', via: 'twg', can: ['fetch', 'create', 'comment', 'fields', 'parent'], check: null })))
+  assert.match(only(found, /acme: tracker/).says, /can: fetch, create, comment, fields, parent$/)
+})
+
+test('an org that maps transitions has them said under its tracker, and a map with problems warns instead', () => {
+  const jira = { label: 'Jira', via: 'twg', can: ['fetch', 'create', 'comment', 'transition'], check: null }
+  let found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' }, { ...jira, transitions: 'started -> In Progress, landed -> Done', transitionProblems: [] })))
+  assert.equal(only(found, /acme: transitions/).says, 'acme: transitions started -> In Progress, landed -> Done')
+  assert.equal(problemCount(found), 0)
+  found = doctorFindings(withOrgs(org({ kind: 'github', repo: 'acme/billing' },
+    { label: 'GitHub', via: 'gh', can: ['create', 'comment', 'close'], check: null, transitions: 'landed -> Done', transitionProblems: ['tracker for acme is GitHub, and rig moves no GitHub ticket: remove "transitions" from rig.json'] })))
+  assert.match(only(found, /acme: tracker for acme/).says, /rig moves no GitHub ticket/)
+  assert.equal(matching(found, /acme: transitions/).length, 0)
+  assert.equal(problemCount(found), 1)
+})
+
+test('a tracker tool is only asked about when an org actually tracks in it', () => {
+  assert.equal(matching(doctorFindings(snap()), /twg/).length, 0)
+  const found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' }, jiraProvider(
+    { ok: false, tool: 'twg', line: 'twg not found on PATH', fix: 'install twg: Jira ticket creation, fetch and write-back need it' }))))
+  const missing = only(found, /twg not found/)
+  assert.equal(missing.says, 'acme: twg not found on PATH: install twg: Jira ticket creation, fetch and write-back need it')
+  assert.equal(missing.verdict, 'warn')
+  assert.equal(problemCount(found), 1)
+})
+
+test('an org with a tracker says what rig can do there, and through which tool', () => {
+  const found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' }, jiraProvider({ ok: true, tool: 'twg', line: 'twg 1.3.3' }))))
+  assert.equal(only(found, /acme: tracker/).says, 'acme: tracker Jira PROJ via twg, can: fetch, create, comment')
+  assert.equal(only(found, /twg 1\.3\.3/).verdict, 'ok')
+  assert.equal(problemCount(found), 0)
+})
+
+test('a twg too old for the flags rig sends says to update it', () => {
+  const found = doctorFindings(withOrgs(org({ kind: 'jira', project: 'PROJ' }, jiraProvider(
+    { ok: false, tool: 'twg', line: 'twg 1.1.0 is older than 1.3', fix: 'update twg to 1.3 or later: rig sends flags older versions do not know' }))))
+  assert.match(only(found, /twg 1\.1\.0/).says, /: update twg to 1\.3 or later/)
+})
+
+test('an org whose tracker is none while its works carry keys is told to set one', () => {
+  const found = doctorFindings(withOrgs(org({ kind: 'none' }, null, { count: 2, example: 'ABC-12' })))
+  const f = only(found, /tracker is none/)
+  assert.equal(f.says, 'acme: tracker is none, but 2 works carry keys like ABC-12: set its tracker in rig.json (`rig prompt setup`)')
+  assert.equal(f.verdict, 'warn')
+  const one = doctorFindings(withOrgs(org({ kind: 'none' }, null, { count: 1, example: 'ABC-12' })))
+  assert.match(only(one, /tracker is none/).says, /but 1 work carries keys like ABC-12/)
+})
+
+test('an org whose tracker is none and whose works carry no keys is a quiet note', () => {
+  const found = doctorFindings(withOrgs(org(null)))
+  assert.equal(matching(found, /tracker is none/).length, 0)
+  assert.equal(only(found, /acme: no tracker/).verdict, 'note')
+  assert.equal(problemCount(found), 0)
 })
 
 test('core.longpaths unset is a problem; core.symlinks=false is by design', () => {
@@ -262,10 +338,27 @@ test('an address git resolved says so, so nobody goes looking for it in rig.loca
 })
 
 test('the tracker for an org is reported, including when there is none', () => {
-  const none = doctorFindings(snap({ dataRoots: [root({ orgs: [{ org: 'acme', identity: { email: 'a@b', source: 'rig' }, tracker: null }] })] }))
-  assert.match(only(none, /tracker for acme/).says, /none — `rig new --ticket` unavailable \(rig\.json\)/)
-  const jira = doctorFindings(snap({ dataRoots: [root({ orgs: [{ org: 'acme', identity: { email: 'a@b', source: 'rig' }, tracker: { kind: 'jira', project: 'KTLO' } }] })] }))
-  assert.match(only(jira, /tracker for acme/).says, /jira KTLO/)
+  const none = doctorFindings(withOrgs(org(null)))
+  assert.equal(only(none, /acme: no tracker/).says, 'acme: no tracker, so `rig new --ticket` is unavailable (rig.json)')
+  const github = doctorFindings(withOrgs(org({ kind: 'github', repo: 'acme/billing' },
+    { label: 'GitHub', via: 'gh', can: ['create', 'comment', 'close'], check: { ok: true, tool: 'gh', line: 'gh authenticated' } })))
+  assert.equal(only(github, /acme: tracker/).says, 'acme: tracker GitHub acme/billing via gh, can: create, comment, close')
+  const unknown = doctorFindings(withOrgs({ ...org({ kind: 'paper' }), unknownKind: 'paper' }))
+  assert.match(only(unknown, /acme: tracker kind/).says, /"paper" is not one rig knows/)
+  assert.equal(problemCount(unknown), 1, 'a tracker rig cannot use counts')
+})
+
+test('a host kind rig does not know is a problem doctor counts, named with the org', () => {
+  const found = doctorFindings(withOrgs({ ...org(null), hostProblem: 'host.acme in rig.json names "paper", which is not a host rig knows (github)' }))
+  assert.equal(only(found, /acme: host/).says, 'acme: host.acme in rig.json names "paper", which is not a host rig knows (github)')
+  assert.equal(only(found, /acme: host/).verdict, 'warn')
+  assert.equal(problemCount(found), 1)
+})
+
+test('what is wrong with a root\'s host map beyond its orgs is said, and counts', () => {
+  const found = doctorFindings(snap({ dataRoots: [root({ hostProblems: ['host.beta in rig.json is for an org rig.json does not list in "orgs", so nothing reads it'] })] }))
+  assert.equal(only(found, /host\.beta/).verdict, 'warn')
+  assert.equal(problemCount(found), 1)
 })
 
 test('an installation that knows one root never names it — there is nothing to tell it from', () => {

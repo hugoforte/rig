@@ -19,8 +19,10 @@
 
 // Where a `✗` sends you. rig's own tracker, because a contradiction is rig's bug and not the
 // reader's — see `docs/agents/issue-tracker.md`. It lives here because both the reports that
-// use it are contradictions, and this is the module that words them.
-export const ISSUES_URL = 'https://github.com/hugoforte/rig/issues'
+// use it are contradictions, and this is the module that words them. `RIG_URL` is rig's own
+// repo, which a new data root's README also links.
+export const RIG_URL = 'https://github.com/hugoforte/rig'
+export const ISSUES_URL = `${RIG_URL}/issues`
 
 // How many entries the catalogue-freshness line names before it stops counting out loud. A
 // display bound and not a threshold: the count is always the whole population, and the tail of
@@ -51,15 +53,49 @@ const check = (label, good, detail = {}) =>
     ? ok(label, detail.ok)
     : warn(`${label}${detail.bad ? ` — ${detail.bad}` : ''}`, { counts: detail.counts ?? true })
 
-const trackerLabel = t => t?.kind
-  ? `${t.kind}${t.repo ? ' ' + t.repo : ''}${t.project ? ' ' + t.project : ''}${t.team ? ' ' + t.team : ''}`
-  : 'none — `rig new --ticket` unavailable (rig.json)'
+// The tool the host's own `gh authenticated` line checks.
+const HOST_TOOL = 'gh'
+
+// What an org's tracker is, what rig can do in it, and whether the tool or key rig reaches it
+// through is here. An org with no tracker says so, and warns when its works carry keys anyway:
+// those keys are told nowhere, and the tracker is what rig.json forgot.
+// A failing tool counts once per run, in `counted`, however many orgs and roots name it; gh is
+// the host's line, already said above, so an org tracking through it adds only its tracker line.
+// An unknown kind counts: rig can do nothing in a tracker it does not know.
+function trackerFindings (o, counted) {
+  const t = o.tracker
+  const p = o.provider
+  if (o.unknownKind) return [warn(`${o.org}: tracker kind "${o.unknownKind}" is not one rig knows: set its tracker in rig.json (\`rig prompt setup\`)`)]
+  if (!p) {
+    // A map on an org with no tracker moves nothing, and says so.
+    const mapped = (o.mapProblems || []).map(problem => warn(`${o.org}: ${problem}`))
+    const u = o.untracked
+    if (u?.count) {
+      return [...mapped, warn(`${o.org}: tracker is none, but ${u.count} work${u.count === 1 ? '' : 's'} carr${u.count === 1 ? 'ies' : 'y'} keys like ${u.example}: set its tracker in rig.json (\`rig prompt setup\`)`, { counts: false })]
+    }
+    return [note(`${o.org}: no tracker, so \`rig new --ticket\` is unavailable (rig.json)`), ...mapped]
+  }
+  const place = [t.repo, t.project, t.team].filter(Boolean).join(' ')
+  const out = [note(`${o.org}: tracker ${p.label}${place ? ` ${place}` : ''}${p.via ? ` via ${p.via}` : ''}, can: ${p.can.join(', ') || 'nothing'}`)]
+  // What the org maps rig's moments to (ADR 0007), and what is wrong with that map: a ticket of
+  // the org is not moved until it is fixed.
+  if (p.transitions && !p.transitionProblems?.length) out.push(note(`${o.org}: transitions ${p.transitions}`))
+  for (const problem of p.transitionProblems || []) out.push(warn(`${o.org}: ${problem}`))
+  const c = p.check
+  if (!c || c.tool === HOST_TOOL) return out
+  if (c.ok) out.push(ok(`${o.org}: ${c.line}`))
+  else {
+    out.push(warn(`${o.org}: ${c.line}: ${c.fix}`, { counts: !counted.has(c.tool) }))
+    counted.add(c.tool)
+  }
+  return out
+}
 
 // One data root, checked in full: where it is, what git makes of it, the org half it carries
 // and the catalogue in it. Every check here is answerable from that root alone, which is what
 // makes repeating it per root the right shape — and what leaves the two work-root checks out,
 // since the work root is shared and no single root can answer for it.
-function rootFindings (root) {
+function rootFindings (root, counted = new Set()) {
   const out = []
   out.push(check('data root', !!(root.split && root.exists), {
     ok: root.path,
@@ -138,8 +174,13 @@ function rootFindings (root) {
         bad: 'git has no user.email to commit with',
       }))
     }
-    out.push(note(`tracker for ${o.org}: ${trackerLabel(o.tracker)}`))
+    out.push(...trackerFindings(o, counted))
+    // A host rig does not know leaves the org's repos unreachable: no clone, no PR, no merge.
+    if (o.hostProblem) out.push(warn(`${o.org}: ${o.hostProblem}`))
   }
+  // A `host` map rig cannot read, or an entry no listed org reads: rig.json says something that
+  // is not happening.
+  for (const problem of root.hostProblems || []) out.push(warn(problem))
 
   // A draft entry is an invitation to correct the catalogue while the repo is still loaded in
   // your head (rule 4), not a fault: it warns and does not count.
@@ -195,21 +236,31 @@ function rootFindings (root) {
 //   rig               { version, root, mark } — the release this checkout stands on, or null
 //   freshness         { skipped, fetchError, behind, upstream }, measured live by the caller
 //   gh                'ok' | 'missing' | anything else for a gh that is not authenticated
-//   jira              { needed, present } — needed when any root has an org tracking in
-//                     Jira, since twg is one tool on one machine
-//   linear            { needed, present, problem }: the same for Linear, `present` being
-//                     whether this machine has a Linear API key, `problem` why not when
-//                     the machine file names a key file rig cannot read
 //   gitConfig         { longpaths, symlinks } as git answered them, or null without git
 //   workRoot          { path, exists, entries } — `entries` is what is directly under it,
 //                     minus the two things rig keeps there itself
 //   mirrorRoot        { path, exists }
 //   dataRoots         one per root this installation configures, each
-//                     { name, path, split, exists, state, repoConfig, orgs, drafts,
-//                     catalogueFreshness }: `state` is `checkouts.describe()` and null when
+//                     { name, path, split, exists, state, repoConfig, orgs, trackers, drafts,
+//                     catalogueFreshness, hostProblems }: `hostProblems` what is wrong with
+//                     rig.json's `host` map beyond a listed org's own entry, as sentences;
+//                     `trackers` rig.json's whole `tracker` map, `state` is `checkouts.describe()` and null when
 //                     there is nothing readable to describe, `repoConfig` is
 //                     { path, exists, orgs, stamp } with `stamp` the record-format reading,
-//                     `orgs` is [{ org, identity: { email, source }, tracker }], and
+//                     `orgs` is [{ org, identity: { email, source }, tracker, provider,
+//                     untracked, unknownKind, mapProblems, hostProblem }]: `hostProblem`
+//                     what is wrong with rig.json's `host.<org>`, as a sentence, or null;
+//                     `mapProblems` what is wrong
+//                     with a `transitions` map on an org with no tracker, as sentences;
+//                     `unknownKind` the kind rig.json names when
+//                     no provider has it, else null; `provider` { label, via, can, check,
+//                     transitions, transitionProblems } for a tracker rig
+//                     knows, `can` the names of what it can do and `check` its provider's
+//                     { ok, line, fix } or null, asked once per kind however many orgs share
+//                     it, `transitions` the org's map as a line or null, and
+//                     `transitionProblems` what is wrong with it, as sentences; `untracked` { count, example } for an org with no tracker, the works
+//                     open or closed in the last 30 days that carry a PREFIX-n key nothing in
+//                     rig.json holds; and
 //                     `catalogueFreshness` is [{ repo, writtenAt, commits }] — one per
 //                     catalogue entry, `commits` null for an entry nothing could measure
 //   works             every root's, in one list — [{ id, closed, contradictions,
@@ -264,16 +315,10 @@ export function doctorFindings (snap = {}) {
     }))
   }
 
+  // gh as the host's: PR state and org resolution. A tracker's own tool or key is said per org,
+  // beside that org's tracker.
   out.push(check('gh authenticated', snap.gh === 'ok',
     { bad: snap.gh === 'missing' ? 'gh not on PATH' : 'PR state and org resolution will not work' }))
-  if (snap.jira?.needed) {
-    out.push(check('twg present', snap.jira.present,
-      { bad: 'Jira ticket creation, fetch and write-back will not work' }))
-  }
-  if (snap.linear?.needed) {
-    out.push(check('Linear API key', snap.linear.present,
-      { bad: snap.linear.problem || 'Linear ticket creation, fetch and write-back will not work (LINEAR_API_KEY, or rig.local.json\'s linear.keyFile)' }))
-  }
 
   // Skipped rather than attempted without git, like every git-dependent check below it.
   if (snap.gitConfig) {
@@ -305,8 +350,9 @@ export function doctorFindings (snap = {}) {
   // single-root installation has never had to say which, and every line it prints would grow
   // a word for nothing — the rule `rig update` labels its roots by.
   const roots = snap.dataRoots || []
+  const counted = new Set()
   for (const root of roots) {
-    for (const finding of rootFindings(root)) {
+    for (const finding of rootFindings(root, counted)) {
       out.push(roots.length > 1 ? { ...finding, says: `${root.name}: ${finding.says}` } : finding)
     }
   }

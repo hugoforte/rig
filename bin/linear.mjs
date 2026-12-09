@@ -6,13 +6,17 @@
 //   getIssue(key)                           { title, body } of the issue `ABC-123` names
 //   createIssue({ team, title, description })   the new issue's key, in the team whose key is `team`
 //   commentIssue(key, body)                 a markdown comment on the issue
+//   workflow(key)                           { state, type, states: [{ id, name }] }: the state the
+//                                           issue is in, its type (backlog, unstarted, started,
+//                                           …), and every state of its team
+//   setState(key, stateId)                  puts the issue in that state
 // Every call but present() throws LinearError when there is no key or the call fails.
 //
 // rig is synchronous throughout, and `fetch` is not, so a request is posted by a node child
-// (`postViaNode`): the query goes down its stdin and the key in its environment, so neither
-// reaches a command line that a process list would show.
-import path from 'node:path'
+// (`postViaNode`, over bin/http.mjs): the query goes down its stdin and the key in its
+// environment, so neither reaches a command line that a process list would show.
 import { TrackerError } from './errors.mjs'
+import { keyFilePath, dotenvValue, requestViaNode } from './http.mjs'
 
 export class LinearError extends TrackerError {}
 const fail = msg => { throw new LinearError(msg) }
@@ -22,12 +26,8 @@ export const LINEAR_API = 'https://api.linear.app/graphql'
 
 const NO_KEY = 'no Linear API key: set LINEAR_API_KEY, or name a file holding it in rig.local.json\'s linear.keyFile'
 
-// The file `linear.keyFile` names, as a path: `~` is the home folder, and a relative path is
-// read against `dir`, the machine file's folder, as the machine file's other paths are.
-export function linearKeyFile (named, { home, dir }) {
-  if (typeof named !== 'string' || !named) return null
-  return path.resolve(dir, named.replace(/^~(?=$|[\\/])/, home))
-}
+// The file `linear.keyFile` names, as a path (bin/http.mjs's `keyFilePath`).
+export const linearKeyFile = keyFilePath
 
 // The key, from the run's environment or else the dotenv file the machine half names. A file
 // still holding a placeholder, or no LINEAR_API_KEY line, is no key; a file named that cannot be
@@ -41,50 +41,22 @@ export function linearApiKey ({ env = {}, keyFile, readFile } = {}) {
     if (e.code === 'ENOENT') fail(`rig.local.json's linear.keyFile names ${keyFile}, which does not exist`)
     fail(`could not read ${keyFile}, which linear.keyFile names (${e.code || e.message})`)
   }
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?LINEAR_API_KEY\s*=\s*(.*?)\s*$/.exec(line)
-    if (!m) continue
-    // A quoted value is what the quotes hold; a bare one ends at a ` #` comment, as dotenv reads it.
-    const quoted = /^(['"])(.*?)\1/.exec(m[1])
-    const value = (quoted ? quoted[2] : m[1].replace(/\s+#.*$/, '')).trim()
-    return value && value !== 'CHANGE_ME' ? value : null
-  }
-  return null
+  return dotenvValue(text, 'LINEAR_API_KEY')
 }
 
-// The child that posts one request to `url`: it reads the payload from stdin, the key from its
-// environment, and answers `{ status, text }` or `{ error }` as one line of JSON.
-const postScript = url => `
-const chunks = []
-for await (const c of process.stdin) chunks.push(c)
-let answer
-try {
-  const r = await fetch(${JSON.stringify(url)}, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: process.env.RIG_LINEAR_API_KEY },
-    body: Buffer.concat(chunks).toString('utf8'),
-    signal: AbortSignal.timeout(30000),
-  })
-  answer = { status: r.status, text: await r.text() }
-} catch (e) { answer = { error: String(e?.cause?.message || e?.message || e) } }
-process.stdout.write(JSON.stringify(answer))
-`
-
 // A `post(payload, key)` over `exec`, which is spawnSync-shaped and runs node. `url` is Linear's
-// endpoint; a test names a local server instead.
+// endpoint; a test names a local server instead. The key is the Authorization header as it is.
 export function postViaNode (exec, url = LINEAR_API) {
-  const script = postScript(url)
-  return (payload, key) => {
-    const r = exec(['--input-type=module', '-e', script], { input: JSON.stringify(payload), env: { RIG_LINEAR_API_KEY: key }, timeout: 45000 })
-    if (r.error) return { error: r.error.message }
-    try { return JSON.parse(r.stdout) } catch { return { error: firstLine(r.stderr) || `node exited ${r.status} with no answer` } }
-  }
+  const request = requestViaNode(exec)
+  return (payload, key) => request({ method: 'POST', url, body: payload }, { header: key })
 }
 
 const ISSUE = 'query Issue($id: String!) { issue(id: $id) { id identifier title description } }'
 const TEAM = 'query Team($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id key } } }'
 const CREATE = 'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }'
 const COMMENT = 'mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }'
+const WORKFLOW = 'query Workflow($id: String!) { issue(id: $id) { id state { name type } team { states { nodes { id name } } } } }'
+const UPDATE = 'mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }'
 
 // `post` answers one request; `apiKey` is asked at each call, so a key added mid-run is used and
 // a run that never speaks to Linear never reads one.
@@ -101,6 +73,8 @@ export function linearViaApi ({ post, apiKey }) {
       if (onLost) onLost()
       fail(`could not reach Linear (${String(r.error).split(key).join('<the API key>')})`)
     }
+    // Not followed (bin/http.mjs), and nothing was done.
+    if (r.redirect !== undefined) fail(`Linear's API redirected to ${r.redirect}: rig follows no redirect`)
     let body = null
     try { body = JSON.parse(r.text) } catch {}
     const refused = r.status === 401 || r.status === 403 ||
@@ -134,11 +108,27 @@ export function linearViaApi ({ post, apiKey }) {
       const { id } = issue(key)
       if (!request(COMMENT, { input: { issueId: id, body } }).commentCreate?.success) fail(`Linear did not create the comment on ${key}`)
     },
+    workflow (key) {
+      const found = request(WORKFLOW, { id: key }).issue || fail(`${key}: Linear has no such issue`)
+      const states = found.team?.states?.nodes
+      if (typeof found.state?.name !== 'string' || !Array.isArray(states)) fail(`could not read ${key}'s state and its team's states from Linear's answer`)
+      return { state: found.state.name, type: found.state.type, states: states.map(s => ({ id: s.id, name: s.name })) }
+    },
+    setState (key, stateId) {
+      const { id } = issue(key)
+      if (!request(UPDATE, { id, input: { stateId } }).issueUpdate?.success) fail(`Linear did not move ${key}`)
+    },
   }
 }
 
+// The workflow states an in-memory Linear team has when a test gives none.
+export const FAKE_STATES = ['To Do', 'In Progress', 'In Review', 'Done']
+// The type Linear gives each of those, and a Backlog state a test may add; any other is started.
+export const FAKE_STATE_TYPES = { Backlog: 'backlog', 'To Do': 'unstarted', 'In Progress': 'started', 'In Review': 'started', Done: 'completed' }
+
 // Canned Linear for tests. `state` is mutated in place: { present, teams: ['ABC'],
-// issues: { KEY: { title, body, comments } } }.
+// issues: { KEY: { title, body, comments, state } }, states: [name], failTransitions }. An issue
+// with no state is in "To Do"; with no `states`, the team has FAKE_STATES.
 export function linearInMemory (state) {
   const guard = () => { if (state.present === false) fail(`${NO_KEY} (in-memory Linear)`) }
   const issue = key => state.issues?.[key] || fail(`${key}: no such issue (in-memory Linear)`)
@@ -161,6 +151,17 @@ export function linearInMemory (state) {
     commentIssue (key, body) {
       guard()
       issue(key).comments.push(body)
+    },
+    workflow (key) {
+      guard()
+      const at = issue(key).state ?? 'To Do'
+      return { state: at, type: FAKE_STATE_TYPES[at] ?? 'started', states: (state.states ?? FAKE_STATES).map(name => ({ id: `state ${name}`, name })) }
+    },
+    setState (key, stateId) {
+      guard()
+      const name = (state.states ?? FAKE_STATES).find(s => `state ${s}` === stateId)
+      if (!name || state.failTransitions) fail(`${key}: no state ${stateId} (in-memory Linear)`)
+      issue(key).state = name
     },
   }
 }

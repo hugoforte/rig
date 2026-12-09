@@ -318,7 +318,7 @@ test('a Jira ticket that is the work\'s and a slice\'s is told once too, and nev
   assert.equal(c.out.match(/PROJ-80/g)?.length, 1, c.out)
   const { comments } = jiraIssue('PROJ-80')
   assert.equal(comments.length, 1)
-  assert.match(comments[0], /^The slice this was opened for landed[\s\S]*pull\/82\n[\s\S]*rig does not transition Jira tickets/)
+  assert.match(comments[0], /^The slice this was opened for landed[\s\S]*pull\/82\n[\s\S]*rig does not move this ticket: move it yourself\./)
 })
 
 test('a Jira ticket another open work carries is told just as before, since rig never closes one (#393)', () => {

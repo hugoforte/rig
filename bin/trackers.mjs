@@ -1,33 +1,19 @@
-// Which tracker holds a ticket, and how rig speaks to each kind of tracker.
+// Which tracker holds a ticket.
 //
 // A key's shape cannot say where it lives: `ABC-123` is a Jira key and a Linear key alike, and
 // reading it as Jira's sent a Linear ticket to twg. The org's tracker in rig.json says, so
-// routing reads that. Only `owner/repo#n` names its tracker itself, because it names the repo.
+// routing reads that. Only a key that names its own place (`owner/repo#n` names its repo) is
+// routed by its shape alone.
 //
-// The kinds rig.json can name, and what each holds:
-//   github  { repo }      owner/repo#n keys, any repo
-//   jira    { project }   PROJ-123 keys; `project` is the prefix it claims and the one it creates in
-//   linear  { team }      ABC-123 keys; `team` is optional for comments, needed to create
-//   none                  nothing: a ticket rig cannot tell is passed over in one line
-//
-// Each provider answers the same questions (comment on a ticket, read one, and for GitHub
-// close one) over the adapter its module holds: bin/github.mjs, bin/jira.mjs, bin/linear.mjs.
-// Everything a provider throws for a tracker reason is a TrackerError.
-import { TrackerError } from './errors.mjs'
+// How rig speaks to each kind of tracker is that kind's provider, in bin/providers/.
+import { ownersOf, claimOf, routesByOrg } from './providers/index.mjs'
 
-// Ticket keys: `PROJ-42`, held by Jira and Linear alike, or GitHub's `owner/repo#n`. Only the
-// first is safe in a branch name.
-export const isProjectKey = k => /^[A-Z][A-Z0-9]+-\d+$/.test(k)
-export const isGithubKey = k => /^[\w.-]+\/[\w.-]+#\d+$/.test(k)
-
-// The kinds whose tickets are `PROJ-123`-shaped.
-const PROJECT_KINDS = ['jira', 'linear']
-const prefixOf = t => (t.kind === 'jira' ? t.project : t.kind === 'linear' ? t.team : null)
+export { isProjectKey, isGithubKey } from './providers/keys.mjs'
 
 // The tracker that holds `key`, from rig.json's `tracker` map and the orgs the ticket's work
 // belongs to:
-//   { kind: 'github' }                         an owner/repo#n key
-//   { kind: 'jira' | 'linear', org, config }    the tracker that holds it
+//   { kind }                                   a key that names its own place (owner/repo#n)
+//   { kind, org, config }                       the org's tracker that holds it
 //   { kind: 'none' | 'ambiguous' | 'unknown', reason }   nothing to tell, and why
 //
 // A `PROJ-123` key goes, in order:
@@ -38,16 +24,19 @@ const prefixOf = t => (t.kind === 'jira' ? t.project : t.kind === 'linear' ? t.t
 //      fetched it from before the work had repos.
 // Two kinds that could hold it are not guessed between.
 export function trackerOfKey (trackers, key, orgs) {
-  if (isGithubKey(key)) return { kind: 'github' }
-  if (!isProjectKey(key)) return { kind: 'unknown', reason: `"${key}" is neither PROJ-123 nor owner/repo#n` }
+  const owners = ownersOf(key)
+  if (!owners.length) return { kind: 'unknown', reason: `"${key}" is neither PROJ-123 nor owner/repo#n` }
+  const placed = owners.find(p => p.placeOf(key))
+  if (placed) return { kind: placed.kind }
   const prefix = key.slice(0, key.indexOf('-'))
-  const entries = Object.entries(trackers || {}).filter(([, t]) => t && PROJECT_KINDS.includes(t.kind))
+  const kinds = owners.map(p => p.kind)
+  const entries = Object.entries(trackers || {}).filter(([, t]) => t && kinds.includes(t.kind))
   const inWork = ([org]) => orgs.includes(org)
   const kindsOf = held => [...new Set(held.map(([, t]) => t.kind))]
   const who = held => held.map(([org, t]) => `${org} (${t.kind})`).join(' and ')
   const route = ([org, config]) => ({ kind: config.kind, org, config })
 
-  let claims = entries.filter(([, t]) => prefixOf(t) === prefix)
+  let claims = entries.filter(([, t]) => claimOf(t) === prefix)
   if (kindsOf(claims).length > 1 && kindsOf(claims.filter(inWork)).length === 1) claims = claims.filter(inWork)
   if (claims.length) {
     return kindsOf(claims).length === 1 ? route(claims[0])
@@ -62,41 +51,21 @@ export function trackerOfKey (trackers, key, orgs) {
   return { kind: 'none', reason: `no tracker in rig.json holds it (${kept})` }
 }
 
-// One provider per kind, each over a getter for its adapter, so an adapter is only made for a
-// tracker some ticket is actually in. `closes` says whether rig closes the tracker's tickets
-// itself; `footer` is the line added where it does not.
-export function providers ({ github, jira, linear }) {
-  // twg is how rig reaches Jira, and the one tool a Jira org needs on PATH. Asked once per
-  // run, and said as what to do, since "spawnSync twg ENOENT" names neither Jira nor the fix.
-  let twgPresent
-  const twg = (org, key) => {
-    twgPresent ??= jira().present()
-    if (!twgPresent) {
-      throw new TrackerError(`Jira is reached through twg, and twg is not on PATH: install it, or set ${org || 'the org'}'s tracker in rig.json to the one that holds ${key}`)
-    }
-    return jira()
-  }
-  const repoOf = key => { const [repo, n] = key.split('#'); return { repo, n } }
-  return {
-    github: {
-      label: 'GitHub',
-      closes: true,
-      comment: (key, body) => { const { repo, n } = repoOf(key); github().commentIssue(repo, n, body) },
-      close: key => { const { repo, n } = repoOf(key); github().closeIssue(repo, n) },
-    },
-    jira: {
-      label: 'Jira',
-      closes: false,
-      footer: 'rig does not transition Jira tickets — move this one yourself.',
-      comment: (key, body, route) => twg(route?.org, key).commentIssue(key, body),
-      getIssue: (key, route) => twg(route?.org, key).getIssue(key),
-    },
-    linear: {
-      label: 'Linear',
-      closes: false,
-      footer: 'rig does not move Linear issues: move this one yourself.',
-      comment: (key, body) => linear().commentIssue(key, body),
-      getIssue: key => linear().getIssue(key),
-    },
-  }
+// How long after its close a work's keys are still news to `rig doctor`.
+export const RECENT_UNTRACKED_DAYS = 30
+
+// The works of one data root that are in `org` and carry a PREFIX-n key no tracker in that root's
+// rig.json holds, routed as a close would route it (`trackers` is the root's whole `tracker`
+// map): { count, example } with one such key to name, or null when none do. `works` are
+// [{ orgs, tickets, closedAt }], `tickets` every key the work and its stages carry; a work with
+// no repo yet is in every one of `rootOrgs`. A work closed more than RECENT_UNTRACKED_DAYS before
+// `now` (ms) is left out.
+export function untrackedKeys (org, { trackers, works, rootOrgs, now }) {
+  const recent = w => !w.closedAt || now - Date.parse(w.closedAt) < RECENT_UNTRACKED_DAYS * 86400000
+  const keyed = works.filter(recent)
+    .map(w => ({ tickets: w.tickets, orgs: w.orgs.length ? w.orgs : rootOrgs }))
+    .filter(w => w.orgs.includes(org))
+    .map(w => w.tickets.filter(routesByOrg).find(k => trackerOfKey(trackers, k, w.orgs).kind === 'none'))
+    .filter(Boolean)
+  return keyed.length ? { count: keyed.length, example: keyed[0] } : null
 }

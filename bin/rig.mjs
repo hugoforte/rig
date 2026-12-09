@@ -7,10 +7,14 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { RigError, TrackerError } from './errors.mjs'
 import { githubViaGh, githubInMemory } from './github.mjs'
-import { twgViaCli, twgInMemory, fieldValue } from './jira.mjs'
+import { twgViaCli, twgInMemory } from './jira.mjs'
 import { linearViaApi, linearInMemory, linearApiKey, linearKeyFile, postViaNode } from './linear.mjs'
-import { trackerOfKey, providers, isProjectKey, isGithubKey } from './trackers.mjs'
-import { worktrees, remotesOnGitHub, remotesInDirectory } from './worktrees.mjs'
+import { jiraViaRest, jiraRestInMemory, jiraCredentials } from './jira-rest.mjs'
+import { keyFilePath, requestViaNode } from './http.mjs'
+import { trackerOfKey, untrackedKeys, isProjectKey, isGithubKey } from './trackers.mjs'
+import { trackerProviders as providerRegistry, isTicketKey, placeOfKey, routesByOrg, sameTicket, holdsTickets, parseTrackerFlag, transitionPath, describeTransitions, transitionProblems, movesWhen } from './providers/index.mjs'
+import { hostPorts, hostOf, hostProblem, hostMapProblems, hostMapReadable, webUrlOf, prFromUrl } from './hosts/index.mjs'
+import { worktrees, remotesInDirectory } from './worktrees.mjs'
 import { checkouts, unreadable, REAL_MACHINE, LOCK_STALE_MS } from './checkouts.mjs'
 import { NO_PROMPT_ENV, signIn } from './remote-env.mjs'
 import { discover, notARepository, refSha, symref } from './gitfs.mjs'
@@ -22,13 +26,13 @@ import { renderDash } from './dash.mjs'
 import { workState } from './workstate.mjs'
 import { phaseOf, phaseLabel, statusLine, gatesOf, contradictions, STOPPABLE, STOP_WORDS } from './phase.mjs'
 import { nextFor } from './next.mjs'
-import { pageThreshold, pageSize, pageDue, pageSite, pageAddress, pageMetas, pageLine, pageLinkable, pageRegion, pageRegionRemoved, prFromUrl, pageMoved, pageSaying, pageSourceAllowed, sizeWords } from './prpage.mjs'
+import { pageThreshold, pageSize, pageDue, pageSite, pageAddress, pageMetas, pageLine, pageLinkable, pageRegion, pageRegionRemoved, pageMoved, pageSaying, pageSourceAllowed, sizeWords } from './prpage.mjs'
 import { attemptBranch, attemptFolder, isOpen, openSet, openSets, attemptsOf, attemptsShapeProblem, attemptNumber, countIn } from './attempts.mjs'
 import { READERS, SESSIONS_EXAMPLE, readSessions, sessionFiles, sessionsBetween, sessionsFor, sourcesProblem } from './sessions.mjs'
 import { extractOf } from './extract.mjs'
 import { redact } from './redact.mjs'
 import { contextDocProblems, sectionOf, promoteHeadings } from './contextdoc.mjs'
-import { doctorFindings, problemCount, ISSUES_URL } from './doctor.mjs'
+import { doctorFindings, problemCount, ISSUES_URL, RIG_URL } from './doctor.mjs'
 import { pushTriggers, quieterPrefixes, pushTriggersLabel } from './deploys.mjs'
 import { stackOf, stageOrder, nextStage, unknownStages, stageBranchProblem, stageTable, renderPlanRegion, refreshedPlan, planIsStale, adriftNote, onLandedStage, backToWorkBranch, escapeRe, withdrawalOf, withdrawnLabel, stackState } from './stages.mjs'
 import { locate, withDataRoot, load, readOrg, readMachine, writeMachine, writeOrg, strayOrgKeys, sameDir, insideDir, registry, workIdAt, rootHoldingWork, rootsCataloguing, DEFAULT_ROOT_NAME, LOCAL_CONFIG_ENV } from './roots.mjs'
@@ -503,13 +507,41 @@ function adapterResolver (envVar, viaCli, inMemory) {
 // The real CLI behind each adapter. Spawned here rather than inside the tracker module, so
 // the run's environment reaches `gh` and `twg` the way it reaches `git`. Linear has no CLI:
 // its requests are posted by a node child (bin/linear.mjs says why).
-const CLI_FOR = { RIG_FAKE_GITHUB: 'gh', RIG_FAKE_TWG: 'twg', RIG_FAKE_LINEAR: process.execPath }
+const CLI_FOR = { RIG_FAKE_GITHUB: 'gh', RIG_FAKE_TWG: 'twg', RIG_FAKE_JIRA_REST: process.execPath, RIG_FAKE_LINEAR: process.execPath }
 const github = () => current.github.get()
 const jira = () => current.jira.get()
+// Jira's REST API at one site: the resolver answers a factory by site.
+const jiraRest = site => current.jiraRest.get()(site)
 const linear = () => current.linear.get()
-const persistFakeTrackers = () => { current.github.persist(); current.jira.persist(); current.linear.persist() }
-// One provider per kind of tracker, over the adapters above (bin/trackers.mjs).
-const trackerProviders = () => (current.providers ??= providers({ github, jira, linear }))
+const persistFakeTrackers = () => { current.github.persist(); current.jira.persist(); current.jiraRest.persist(); current.linear.persist() }
+// One provider per kind of tracker, by kind, over the adapters above (bin/providers/). Jira's
+// provider takes both of its ways in and picks the one each org's config names.
+const trackerProviders = () => (current.providers ??= providerRegistry({ github, jira: { twg: jira, rest: jiraRest }, linear }))
+// The VCS host behind an org's repos (bin/hosts/): `host.<org>` in the rig.json of the data root
+// that holds the org, or the default. `config` is that root's config, merged or as rig.json
+// holds it, and is always the caller's to give: the root a command stands in is not always the
+// one that holds the org (a page of a colleague's PR, tidy over every root), and with several
+// roots and none chosen there is no root to fall back on.
+// Everything rig asks of a repo, its pull requests and its web URLs goes through one of these.
+const hostRegistry = () => (current.hosts ??= hostPorts({ github }))
+function hostFor (org, config) {
+  if (!config || typeof config !== 'object') throw new Error(`hostFor(${org}): no config to read host.${org} from — pass the config of the data root that holds ${org}`)
+  return hostOf(hostRegistry(), config.host, org)
+}
+// The data root's own repo's host, which rig.json cannot name, being read out of that repo; and
+// the host of what belongs to no repo but this machine: whether its CLI is signed in, and
+// whether its stack tool is installed.
+const host = () => hostOf(hostRegistry(), {}, null)
+// The check of each tracker with a tool or key of its own (twg on PATH, an API key) for the orgs
+// `trackers` (rig.json's `tracker` map) name: one `{ ok, tool, line, fix }` per way in, for init
+// to say before any call.
+function trackerChecks (trackers) {
+  const providers = trackerProviders()
+  const results = Object.entries(trackers || {})
+    .filter(([, t]) => t?.kind && Object.hasOwn(providers, t.kind) && providers[t.kind].check)
+    .map(([org, t]) => providers[t.kind].check(t, org))
+  return [...new Set(results)]
+}
 
 // The Linear API key, read at the call that needs it: from LINEAR_API_KEY, else the dotenv file
 // the machine half's `linear.keyFile` names. Read off the machine file itself, which needs no
@@ -520,16 +552,40 @@ function linearKeyOfRun () {
     { home: env().USERPROFILE || env().HOME || os.homedir(), dir: path.dirname(localFile) })
   return linearApiKey({ env: env(), keyFile, readFile: f => fs.readFileSync(f, 'utf8') })
 }
-// Whether a Linear call would have a key, and why not, for the two places that ask before any
-// call is made.
-function linearKeyState () {
-  try { return { present: linear().present() } } catch (e) {
-    if (e instanceof TrackerError) return { present: false, problem: e.message }
-    throw e
-  }
-}
 // A declaration, not a const: the first invocation is made before this line is reached.
 function linearViaNode ({ exec }) { return linearViaApi({ post: postViaNode(exec), apiKey: linearKeyOfRun }) }
+
+// The Jira REST API's email and token, read at the call that needs them, as the Linear key is:
+// from JIRA_EMAIL and JIRA_API_TOKEN, else the dotenv file the machine half's `jira.keyFile` names.
+function jiraCredentialsOfRun () {
+  const { localFile } = registry(toolRoot(), env())
+  const keyFile = keyFilePath(readMachine({ localFile })?.jira?.keyFile,
+    { home: env().USERPROFILE || env().HOME || os.homedir(), dir: path.dirname(localFile) })
+  return jiraCredentials({ env: env(), keyFile, readFile: f => fs.readFileSync(f, 'utf8') })
+}
+// The hosts outside Atlassian Cloud this machine trusts with its Jira token: the machine half's
+// `jira.sites`, never rig.json, which anyone who can push the data root may change.
+function jiraSitesOfRun () {
+  const { localFile } = registry(toolRoot(), env())
+  const sites = readMachine({ localFile })?.jira?.sites
+  return Array.isArray(sites) ? sites : []
+}
+// A factory by site, each site's adapter made once.
+function jiraRestViaNode ({ exec }) {
+  const request = requestViaNode(exec)
+  const made = new Map()
+  return site => {
+    if (!made.has(site)) made.set(site, jiraViaRest({ request, site, credentials: jiraCredentialsOfRun, sites: jiraSitesOfRun }))
+    return made.get(site)
+  }
+}
+function jiraRestFake (state) {
+  const made = new Map()
+  return site => {
+    if (!made.has(site)) made.set(site, jiraRestInMemory(state, { site, sites: jiraSitesOfRun }))
+    return made.get(site)
+  }
+}
 
 // Runs a tracker call the caller can carry on without, and answers why it failed, or
 // nothing when it didn't. Anything but a tracker failure is a bug and propagates.
@@ -1182,7 +1238,7 @@ function resolveOrg (cfg, { owner, name: repo }) {
   if (cat) return { org: cat.org, repo: cat.repo }
   for (const org of cfg.orgs) {
     let found = null
-    const error = trackerFailure(() => { found = github().repo(org, repo) })
+    const error = trackerFailure(() => { found = hostFor(org, cfg).repo(org, repo) })
     if (error) {
       die(`cannot resolve "${repo}": could not ask GitHub whether ${org}/${repo} exists (${error}) — ` +
         `authorise gh's token for ${org} (SAML SSO, for one), catalogue the repo, or list ${org} after the org that has it in \`orgs\``)
@@ -1202,7 +1258,7 @@ function resolveInOrg (cfg, owner, repo) {
   const cat = catalogEntryFor(loadCatalog(), { org, repo })
   if (cat) return { org, repo: cat.repo }
   let found = null
-  const error = trackerFailure(() => { found = github().repo(org, repo) })
+  const error = trackerFailure(() => { found = hostFor(org, cfg).repo(org, repo) })
   if (error) {
     die(`cannot resolve "${named}": could not ask GitHub whether ${org}/${repo} exists (${error}) — ` +
       `authorise gh's token for ${org} (SAML SSO, for one), or catalogue the repo`)
@@ -1272,14 +1328,14 @@ TODO: what this repo actually is, its gotchas, and the expensive-to-rediscover f
 // ------------------------------------------------- mirrors and worktrees
 
 // bin/worktrees.mjs owns the whole mirror and worktree lifecycle; rig only chooses where a
-// repo's remote lives. Production is github.com; RIG_FAKE_REMOTES names a directory of bare
-// repos instead, which is how the tests attach a real repo with no network — the same hook
-// shape as RIG_FAKE_GITHUB and RIG_FAKE_TWG. Built per call rather than memoised: it is a
-// handful of closures over `cfg`, and `effectiveIdentity` is asked about configs that are
-// not this machine's.
+// repo's remote lives. Production is the org's host's clone URL; RIG_FAKE_REMOTES names a
+// directory of bare repos instead, which is how the tests attach a real repo with no network —
+// the same hook shape as RIG_FAKE_GITHUB and RIG_FAKE_TWG. Built per call rather than memoised:
+// it is a handful of closures over `cfg`, and `effectiveIdentity` is asked about configs that
+// are not this machine's.
 const trees = cfg => worktrees({
   mirrorRoot: cfg.mirrorRoot,
-  remotes: env().RIG_FAKE_REMOTES ? remotesInDirectory(env().RIG_FAKE_REMOTES) : remotesOnGitHub(),
+  remotes: env().RIG_FAKE_REMOTES ? remotesInDirectory(env().RIG_FAKE_REMOTES) : { url: (org, repo) => hostFor(org, cfg).cloneUrl(org, repo) },
   run: exec,
   step,
   warn,
@@ -1366,7 +1422,7 @@ function copySecrets (cfg, repo, dest) {
 
 // Which org's tracker a new work belongs to: --org, else the only org that has one.
 function trackerFor (cfg, orgFlag) {
-  const live = ([org, t]) => t && t.kind && t.kind !== 'none' ? { org, ...t } : null
+  const live = ([org, t]) => holdsTickets(t) ? { org, ...t } : null
   if (orgFlag) {
     return live([orgFlag, cfg.tracker?.[orgFlag]]) ||
       die(`no tracker configured for org "${orgFlag}" in rig.json`)
@@ -1379,8 +1435,7 @@ function trackerFor (cfg, orgFlag) {
 
 // Does any org have a tracker that can actually hold a ticket? If none do, a work has
 // no way to get one, so the ticket-decision gate at `rig new` does not apply.
-const anyTrackerConfigured = cfg =>
-  Object.values(cfg.tracker || {}).some(t => t && t.kind && t.kind !== 'none')
+const anyTrackerConfigured = cfg => Object.values(cfg.tracker || {}).some(holdsTickets)
 
 // The orgs a work's tickets are read against: its repos' orgs, or every org in the data root
 // while it has no repo.
@@ -1437,13 +1492,6 @@ function dataRemoteUrl (root = dataRoot()) {
   return r.code !== 0 || !r.out ? null : webUrlOf(r.out)
 }
 
-// A remote URL as a page to link to. Credentials in an http(s) URL come out whatever the host,
-// since the link goes into Jira and GitHub bodies alike; every way git spells a GitHub remote
-// (scp-style, `ssh://`, https) comes out as the page's URL.
-const webUrlOf = remote => remote.replace(/\/+$/, '').replace(/\.git$/, '')
-  .replace(/^(https?:\/\/)[^/@]+@/, '$1')
-  .replace(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/)/, 'https://github.com/')
-
 // A file of a work's record on the data root's remote, or null when it has none.
 const recordUrl = (id, file) => {
   const remote = dataRemoteUrl()
@@ -1457,44 +1505,48 @@ const contextDocRef = id => recordUrl(id, 'context.md') || `work/${id}/context.m
 // How widely a GitHub repo can be read, narrowest first.
 const REACH = ['private', 'internal', 'public']
 
-// A repo's visibility, or null when GitHub would not say.
-function visibilityOf (spec) {
-  const key = spec.toLowerCase()
+// A repo's visibility on the host `on` names, or null when the host would not say.
+function visibilityOn (on, spec) {
+  const key = `${on.kind}:${spec.toLowerCase()}`
   if (!current.visibilities.has(key)) {
     const [org, name] = spec.split('/')
     let found = null
-    trackerFailure(() => { found = github().repo(org, name)?.visibility })
+    trackerFailure(() => { found = on.repo(org, name)?.visibility })
     current.visibilities.set(key, REACH.includes(found) ? found : null)
   }
   return current.visibilities.get(key)
 }
 
+// An org's repo's visibility, on the host the config of the data root holding the org names.
+const visibilityOf = (cfg, spec) => visibilityOn(hostFor(spec.split('/')[0], cfg), spec)
+
 // A data root with no remote is private: nobody but this machine can read it. One GitHub does
-// not host answers `elsewhere`, since nothing says who can read it.
+// not host answers `elsewhere`, since nothing says who can read it. The data root's own repo is
+// on the default host, whatever rig.json says of its owner as an org.
 function dataRootVisibility (root = dataRoot()) {
   if (!dataRemoteUrl(root)) return 'private'
   const spec = dataRootSpec(root)
-  return spec ? visibilityOf(spec) : 'elsewhere'
+  return spec ? visibilityOn(host(), spec) : 'elsewhere'
 }
 
-// The data root's `owner/name` on GitHub, or null with no remote or one GitHub does not host.
-const dataRootSpec = (root = dataRoot()) => /^https:\/\/github\.com\/([^/]+\/[^/]+)$/.exec(dataRemoteUrl(root) ?? '')?.[1] ?? null
+// The data root's `owner/name` on its host, or null with no remote or one its host does not serve.
+const dataRootSpec = (root = dataRoot()) => host().specOf(dataRemoteUrl(root))
 
 // May text written into `spec`'s repo link the context doc? Only when that repo is no more
 // visible than the data root (hugoforte/rig#202): the link names the private repo and the work's
 // path in it, and GitHub keeps a body's edit history, so a link published cannot be taken back.
 // A data root hosted elsewhere is never linked. Null when GitHub would not say for either side,
 // which callers treat as no.
-function mayLink (spec, dataRootDir = dataRoot()) {
-  const [here, root] = [visibilityOf(spec), dataRootVisibility(dataRootDir)]
+function mayLink (cfg, spec, dataRootDir = dataRoot()) {
+  const [here, root] = [visibilityOf(cfg, spec), dataRootVisibility(dataRootDir)]
   if (root === 'elsewhere') return false
   return here && root ? REACH.indexOf(here) <= REACH.indexOf(root) : null
 }
 
 // `mayLink` for text about to be written, saying once, of whichever side GitHub would not answer
 // for, that the link is left out: a link left out costs a click.
-function linkOrSay (spec) {
-  const may = mayLink(spec)
+function linkOrSay (cfg, spec) {
+  const may = mayLink(cfg, spec)
   if (may !== null) return may
   // Named for the side GitHub would not answer for: the data root once, whatever the target.
   const rootUnknown = dataRootVisibility() === null
@@ -1518,21 +1570,21 @@ function linkOrSay (spec) {
 function ticketOffPr (cfg, work, key, spec) {
   const owner = spec.split('/')[0].toLowerCase()
   const unsaid = s => ({ why: `GitHub would not say how visible ${s} is`, unknown: true })
-  if (!isGithubKey(key)) {
-    const here = visibilityOf(spec)
+  const repo = placeOfKey(key)
+  if (!repo) {
+    const here = visibilityOf(cfg, spec)
     if (!here) return unsaid(spec)
     if (here !== 'private') return { why: 'its tracker is not GitHub, so the PR\'s readers may not be its readers' }
     const org = routeTicket(cfg, work, key).org
     if (!org) return { why: 'rig cannot tell which org\'s tracker holds it' }
     return org.toLowerCase() === owner ? null : { why: `its tracker is ${org}'s, not ${spec.split('/')[0]}'s` }
   }
-  const repo = key.split('#')[0]
   if (repo.toLowerCase() === spec.toLowerCase()) return null
-  const there = visibilityOf(repo)
+  const there = visibilityOf(cfg, repo)
   if (there === 'public') return null
   if (!there) return unsaid(repo)
   if (repo.split('/')[0].toLowerCase() !== owner) return { why: `it is ${there} to another owner` }
-  const here = visibilityOf(spec)
+  const here = visibilityOf(cfg, spec)
   if (!here) return unsaid(spec)
   return REACH.indexOf(there) >= REACH.indexOf(here) ? null : { why: 'it is less visible than the PR' }
 }
@@ -1540,194 +1592,61 @@ function ticketOffPr (cfg, work, key, spec) {
 // The context-doc line and the blank line above it, as lines to spread into a body.
 const contextDocLines = (id, link) => (link ? ['', `Context doc: ${contextDocRef(id)}`] : [])
 
-// Resolves an org's `tracker.<org>.fields` (rig.json, e.g. `{ assignee: "me", sprint:
-// "active", story_points: 3, components: ["Payments"] }`), merged with `--field
-// name=value` overrides, into what `twg jira workitem create --field` wants: a
-// usable id for every name. Custom field and allowed-value ids are discovered through
-// `field create-metadata`, never hardcoded — see docs/adr/0001-jira-via-twg.md for the
-// KTLO ids that must never be pasted in here as a shortcut. System fields are the one
-// thing rig knows by heart (JIRA_SYSTEM_FIELDS): their ids are Jira's, not a site's.
-// `--field name=value,name2=value2` on top of `t.fields` from rig.json; last write wins.
-function mergeFieldOverrides (configuredFields, overrides) {
-  const configured = { ...configuredFields }
-  for (const o of overrides || []) {
-    const eq = o.indexOf('=')
-    if (eq < 1) die(`--field wants name=value, got "${o}"`)
-    configured[o.slice(0, eq)] = o.slice(eq + 1)
-  }
-  return configured
-}
-
-// `sprint: "active"` (rig.json) resolved through the org's board to a real sprint id.
-// Any other `sprint` value (or none) passes through unchanged.
-function resolveActiveSprint (jiraClient, t, sprint) {
-  if (sprint !== 'active') return sprint
-  if (!t.board) die(`tracker for ${t.org} has fields.sprint "active" but no "board" in rig.json`)
-  const id = jiraClient.activeSprintId(t.board)
-  return id ?? die(`no active sprint on board ${t.board} (${t.org})`)
-}
-
-// Fixed vocabulary -> a field's human name in Jira; anything else is looked up by that
-// name directly. A bare `customfield_*` key never reaches this — it passes straight
-// through in resolveJiraFields.
-const NAMED_JIRA_FIELDS = { sprint: 'Sprint', story_points: 'Story Points', components: 'Components' }
-
-// Jira's system fields, spelled as Jira's own ids — for these the id *is* the name, and it
-// is the same on every site. They are a fixed list rather than a discovery because
-// `field create-metadata` returns **custom fields only**: for KTLO/Story it answers 31
-// entries, every one a `customfield_*`, and no system field at all (hugoforte/rig#45). So
-// there is nothing to discover them from, and a configured `components` used to die on a
-// field that plainly exists on the create screen. Extending the list is a one-line change
-// when an org needs one; guessing at unknown names is not (see the die below).
-const JIRA_SYSTEM_FIELDS = ['components', 'labels', 'priority', 'versions', 'fixVersions']
-
-// rig.json's vocabulary is snake_case (`story_points`), Jira's is camelCase, so
-// `fix_versions` and `fixVersions` are one field.
-const systemFieldId = key => JIRA_SYSTEM_FIELDS.find(id => id.toLowerCase() === key.replace(/_/g, '').toLowerCase())
-
-// Component names -> their ids, against whatever list of allowed values applies. A name
-// that matches nothing dies here — passing it through would let a typo or a
-// renamed/removed component reach `twg` unresolved (ADR-0001: fail loudly, don't guess).
-function resolveComponentIds (allowed, label, where, value) {
-  return (Array.isArray(value) ? value : [value]).map(n => {
-    const match = allowed.find(a => a.name.toLowerCase() === String(n).toLowerCase() || a.id === String(n))
-    return match ? match.id :
-      die(`"${n}" is not a value for "${label}" (${where}) — known: ${allowed.map(a => a.name).join(', ') || 'none'}`)
-  })
-}
-
-// `key`/`value` from `t.fields` (rig.json), translated to the id `twg` wants — a
-// `customfield_*` for a custom field, Jira's own name for a system one — and a Jira-ready
-// value: `components` resolves each name to an id. Both lookups are fetched at most once
-// per create and cached in `cache`.
-function resolveJiraField (jiraClient, t, cache, key, value) {
-  const name = NAMED_JIRA_FIELDS[key] || key
-  const where = `${t.project}/${t.type}`
-  cache.metadata ??= jiraClient.fieldMetadata(t.project, t.type)
-  // create-metadata wins over JIRA_SYSTEM_FIELDS when both know the name: its entry is
-  // this project and type's own — the real id and the real allowed values — where the
-  // system list is only rig's site-independent fallback for what that endpoint omits.
-  const field = cache.metadata.find(f => f.name.toLowerCase() === name.toLowerCase())
-  if (field) {
-    return { id: field.id, value: key === 'components' ? resolveComponentIds(field.allowedValues, field.name, where, value) : value }
-  }
-  const systemId = systemFieldId(key) ||
-    die(`no field named "${name}" for ${where} — check rig.json or the name in Jira`)
-  if (systemId !== 'components') return { id: systemId, value }
-  // Allowed values for a system Components field are the project's components, since
-  // create-metadata never carried the field to carry them.
-  cache.components ??= jiraClient.projectComponents(t.project)
-  return { id: systemId, value: resolveComponentIds(cache.components, name, t.project, value) }
-}
-
-// Resolves an org's Jira create defaults (rig.json `tracker.<org>.fields`, `--field`
-// overrides applied on top) to `{ assignee, fields }`: `fields` maps field ids —
-// `customfield_*`, or a system field's own Jira name — to the values `twg jira workitem
-// create --field` wants. A single-value field takes a scalar in rig.json: a one-item list
-// reaches twg as a list (DESIGN.md decision 147).
-function resolveJiraFields (jiraClient, t, overrides) {
-  const configured = mergeFieldOverrides(t.fields, overrides)
-  configured.sprint = resolveActiveSprint(jiraClient, t, configured.sprint)
-
-  let assignee
-  const fields = {}
-  const cache = {}   // field metadata and components, each fetched at most once
-  for (const [key, value] of Object.entries(configured)) {
-    if (value === null || value === undefined) continue
-    if (key === 'assignee') { assignee = value; continue }
-    if (/^customfield_/.test(key)) { fields[key] = value; continue }
-    const { id, value: resolved } = resolveJiraField(jiraClient, t, cache, key, value)
-    fields[id] = resolved
-  }
-  return { assignee, fields }
-}
-
 // A ticket body: the prose, then where the design lives, then what opened it. One shape
-// for both trackers — the context reference is `contextDocRef`'s and nobody invents a
+// for every tracker: the context reference is `contextDocRef`'s and nobody invents a
 // second format (hugoforte/rig#54). `link` is false where the ticket is more visible than
-// the data root (`mayLink`); a Jira ticket always has it.
+// the data root (`mayLink`); a Jira or Linear ticket always has it.
 const ticketBody = (work, prose, { link }) => [
   prose, ...(link ? ['', `The design lives in the work record: ${contextDocRef(work.id)}`] : []),
   '', `Opened by \`rig new ${work.id} --ticket\`.`,
 ].join('\n')
 
-const noLinearTeam = t => `tracker for ${t.org} is Linear but has no "team" in rig.json: the team's key, the prefix of its issue keys (ABC in ABC-123)`
-
-// Creates a ticket in the org's tracker, or previews it: `dryRun` prints what would be
-// created and returns null without calling out. GitHub: the issue is the ticket, the
-// context doc is the design (DESIGN.md §7.1) — a thin body, the brief's first paragraph,
-// with a link back to it.
-// Jira: `docs/adr/0001-jira-via-twg.md` (supersedes DESIGN.md decisions 29, 33).
-function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields: fieldOverrides = [], parent } = {}) {
-  const t = trackerFor(cfg, orgFlag)
-  const summary = work.title || work.id
-
-  if (t.kind === 'github') {
-    if (!t.repo) die(`tracker for ${t.org} is GitHub but has no "repo" (owner/name) in rig.json`)
-    if (fieldOverrides.length) warn('--field is ignored for a GitHub tracker (no per-field create options)')
-    if (parent) warn('--parent is ignored for a GitHub tracker (a GitHub issue has no epic)')
-    const firstParagraph = brief.split(/\n\s*\n/)[0] || summary
-    if (dryRun) { say(`would create a GitHub issue in ${t.repo}:`); say(`  title  ${summary}`); say(`  body   ${firstParagraph}`); return null }
-    const body = ticketBody(work, firstParagraph, { link: linkOrSay(t.repo) })
-    step(`creating GitHub issue in ${t.repo}`)
-    const n = github().createIssue(t.repo, summary, body)
-    ok(`ticket ${t.repo}#${n}`)
-    return `${t.repo}#${n}`
-  }
-
-  if (t.kind === 'jira') {
-    if (!t.project || !t.type) die(`tracker for ${t.org} is Jira but is missing "project" or "type" in rig.json`)
-    const { assignee, fields } = resolveJiraFields(jira(), t, fieldOverrides)
-    // The whole brief, where GitHub gets one paragraph: a Jira ticket is read by a team
-    // that may have no access to the private data root the context link points at, so it
-    // has to stand on its own (hugoforte/rig#54). No truncation — Jira's own description
-    // limit is 32,767 characters, which a piped brief does not reach, and silently cutting
-    // the brief is the bug being fixed here; twg's error surfaces loudly if one ever does.
-    const description = ticketBody(work, brief.trim() || summary, { link: true })
-    if (dryRun) {
-      say(`would create a ${t.type} in ${t.project}:`)
-      say(`  summary      ${summary}`)
-      say(`  assignee     ${assignee || '_none_'}`)
-      if (parent) say(`  parent       ${parent}`)
-      for (const [id, value] of Object.entries(fields)) say(`  ${id.padEnd(12)} ${fieldValue(value)}`)
-      // Last, and verbatim: it is many lines, and what is printed is exactly the markdown
-      // the real create sends — an indent that a reader can strip, not a summary of it.
-      say('  description  (markdown, as sent):')
-      for (const line of description.split('\n')) say(line ? `    ${line}` : '')
-      return null
-    }
-    step(`creating Jira ${t.type} in ${t.project}`)
-    const key = jira().createIssue({ project: t.project, type: t.type, summary, description, assignee, parent, fields })
-    ok(`ticket ${key}`)
-    return key
-  }
-
-  // The whole brief, as Jira gets it: a Linear workspace's readers may have no access to the
-  // data root either.
-  if (t.kind === 'linear') {
-    if (!t.team) die(noLinearTeam(t))
-    if (fieldOverrides.length) warn('--field is ignored for a Linear tracker')
-    if (parent) warn('--parent is ignored for a Linear tracker')
-    const description = ticketBody(work, brief.trim() || summary, { link: true })
-    if (dryRun) {
-      say(`would create a Linear issue in team ${t.team}:`)
-      say(`  title        ${summary}`)
-      say('  description  (markdown, as sent):')
-      for (const line of description.split('\n')) say(line ? `    ${line}` : '')
-      return null
-    }
-    step(`creating Linear issue in team ${t.team}`)
-    const key = linear().createIssue({ team: t.team, title: summary, description })
-    ok(`ticket ${key}`)
-    return key
-  }
-
-  die(`unknown tracker kind "${t.kind}" for ${t.org}`)
+// Whether a body written on `key` may link the context doc: as the place the tracker says
+// governs that answers (`linkScope`), and always where no place does.
+const mayLinkOn = (cfg, tracker, key) => {
+  const scope = tracker.linkScope(key)
+  return scope ? linkOrSay(cfg, scope) : true
 }
 
-// Whether two keys name one ticket. GitHub reads `owner/repo` without case, so `Acme/Billing#7`
-// and `acme/billing#7` are one issue; any other key is compared exactly.
-const sameTicket = (a, b) => isGithubKey(a) && isGithubKey(b) ? a.toLowerCase() === b.toLowerCase() : a === b
+// What `tracker.<org>` lacks for `rig new --ticket` to create in it, and what the create's
+// `--field` overrides get wrong, refused in the provider's words. Asked before the record exists,
+// so nothing rig can see without asking the tracker leaves a half-made work; what only the
+// tracker can answer (a field name, a component, an active sprint) is still found at the create.
+function trackerToCreateIn (cfg, orgFlag, fields = []) {
+  const t = trackerFor(cfg, orgFlag)
+  const tracker = trackerProviders()[t.kind]
+  if (!tracker) die(`unknown tracker kind "${t.kind}" for ${t.org}`)
+  if (!tracker.can.create) die(`rig cannot create tickets in ${tracker.label}, the tracker for ${t.org} in rig.json`)
+  const [problem] = tracker.configProblems(t, t.org, { create: true, fields })
+  if (problem) die(problem)
+  return { t, tracker }
+}
+
+// Creates a ticket in the org's tracker, or previews it: `dryRun` prints what would be
+// created and returns null without calling out. What each tracker is sent is its provider's
+// (bin/providers/): a GitHub issue is the brief's first paragraph with a link back to the
+// context doc, which is the design (DESIGN.md §7.1); Jira (docs/adr/0001-jira-via-twg.md)
+// and Linear get the whole brief.
+function createTicket (cfg, work, brief, orgFlag, { dryRun = false, fields = [], parent } = {}) {
+  const { t, tracker } = trackerToCreateIn(cfg, orgFlag, fields)
+  for (const line of tracker.ignoredOptions({ fields, parent })) warn(line)
+  const input = {
+    config: t, summary: work.title || work.id, brief, fields, parent,
+    ticketBody: (prose, opts) => ticketBody(work, prose, opts), linkOrSay: spec => linkOrSay(cfg, spec),
+  }
+  if (dryRun) {
+    for (const line of tracker.previewCreate(input)) say(line)
+    // A map with problems moves nothing, and the real run warns with them.
+    const started = tracker.can.transition && !transitionProblems(t, t.org, { can: true, label: tracker.label }).length ? transitionPath(t, 'started') : null
+    if (started) say(`would move it to ${started.at(-1)}, as transitions.started in rig.json maps`)
+    return null
+  }
+  const { doing, send } = tracker.prepareCreate(input)
+  step(`creating ${doing}`)
+  const key = send()
+  ok(`ticket ${key}`)
+  return key
+}
 
 // The tickets a work carries: its own and its stages', bar a withdrawn stage's, which is no
 // longer going to deliver anything (`closedByPr` passes over the same ones).
@@ -1780,7 +1699,7 @@ const keptSaid = (key, { ids, unknown }, suffix = '') => ids.length
   : { said: `left ${key} open: ${mayCarry(unknown)}${suffix}`, saidWarn: true }
 // The close's one line for the records the lookup could not read.
 const closeCarriers = (cfg, work) => carriedElsewhere(cfg, work, {
-  onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's GitHub tickets is unknown, and those stay open: ${records.join(', ')}`),
+  onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's tickets is unknown, and its GitHub tickets stay open and none is moved: ${records.join(', ')}`),
 })
 
 // What an abandon writes on a ticket another open work still carries, or may, its record not
@@ -1790,43 +1709,130 @@ const notOnShared = (key, { ids, unknown }) => ids.length
   ? { key, skip: `not commenting on ${key}: ${stillCarry(ids)}`, warn: false }
   : { key, skip: `not commenting on ${key}: ${mayCarry(unknown)}`, warn: true }
 
-// Makes the writes `ticketWrites` worked out, in order, and says each.
+// A comment's body with its last line, where it has one.
+const withFooter = (body, footer) => (footer ? `${body}\n\n${footer}` : body)
+
+// Makes the writes `ticketWrites` worked out, in order, and says each. A ticket's move, where its
+// org maps `landed`, is made before its comment, so that the comment's last line says what the
+// move did (`moveTicket`): none where the ticket moved or was already there.
 function writeTickets (writes) {
   for (const w of writes) {
     if (w.skip) { (w.warn ? warn : step)(w.skip); continue }
-    const notCommented = trackerFailure(() => w.tracker.comment(w.key, w.body, w.route))
-    if (notCommented) { warn(`${w.key}: could not comment (${notCommented})`); continue }
+    const footer = w.move ? moveTicket(w.move) : w.footer
+    const notCommented = trackerFailure(() => w.tracker.comment(w.key, withFooter(w.body, footer), w.route))
     const said = () => (w.saidWarn ? warn : step)(w.said)
-    if (!w.close) { said(); continue }
-    const notClosed = trackerFailure(() => w.tracker.close(w.key))
-    if (notClosed) warn(`${w.key}: commented, but could not close (${notClosed})`)
-    else said()
+    if (notCommented) warn(`${w.key}: could not comment (${notCommented})`)
+    else if (!w.close) said()
+    else {
+      const notClosed = trackerFailure(() => w.tracker.close(w.key))
+      if (notClosed) warn(`${w.key}: commented, but could not close (${notClosed})`)
+      else said()
+    }
   }
 }
 
 // The list, as the dry run and the abandon's preview show it: each ticket with the text it would
-// be sent, indented under it, and each one left alone with the reason.
+// be sent, indented under it, and each one left alone with the reason. A ticket rig would move
+// is shown without the last line a failed move would add.
 function sayTicketWrites (writes) {
   for (const w of writes) {
     if (w.skip) { say(`  ${w.skip}`); continue }
     say(`  comment on ${w.key}:`)
-    say(w.body.split('\n').map(l => (l ? `    ${l}` : '')).join('\n'))
+    say(withFooter(w.body, w.move ? w.move.footer : w.footer).split('\n').map(l => (l ? `    ${l}` : '')).join('\n'))
     if (w.close) say(`  close ${w.key}`)
+    if (w.move) sayMoves([w.move])
   }
 }
 
+// ------------------------------------------------ ticket transitions (ADR 0007)
+
+// A comment's last line where rig does not move the ticket at that write: the provider's own for
+// an org that maps no transitions, and for one that does, when rig moves it.
+function footerFor (tracker, config) {
+  const fine = !transitionProblems(config, '', { can: true, label: tracker.label }).length
+  const when = fine && movesWhen(config)
+  return when ? `rig moves this ${tracker.noun} only ${when}: move it yourself.` : tracker.footer
+}
+
+// The move `moment` asks of one routed ticket: none where its org maps nothing for the moment or
+// its tracker moves nothing, `{ key, route, tracker, moment }` to move it, and
+// `{ key, skip, warn, footer }` where it is not moved: `skip` says why (a map rig cannot read, or
+// another open work that carries the ticket, or may: `carriers`, decision 234's rule) and
+// `footer` is the comment's last line that says so.
+function plannedMove (key, route, tracker, moment, carriers) {
+  if (!route.config || !tracker?.can.transition) return null
+  const [problem] = transitionProblems(route.config, route.org, { can: true, label: tracker.label })
+  if (problem) return { key, skip: `not moving ${key}: ${problem}`, warn: true, footer: tracker.footer }
+  if (!transitionPath(route.config, moment)) return null
+  const found = carriers(key)
+  if (keptOpen(found)) {
+    const why = found.ids.length ? stillCarry(found.ids) : mayCarry(found.unknown)
+    return { key, skip: `not moving ${key}: ${why}`, warn: !found.ids.length, footer: `rig did not move this ${tracker.noun}: ${found.ids.length ? why : `it ${why}`}.` }
+  }
+  return { key, route, tracker, moment }
+}
+
+// The moves `moment` asks of a work's tickets (`keys`, the work's own by default). A work that
+// declined a ticket moves none, whatever key its id holds.
+function plannedMoves (cfg, work, moment, keys = work.tickets || []) {
+  if (work.ticketsDeclined) return []
+  let carriers = null
+  const lookup = key => (carriers ??= carriedElsewhere(cfg, work, {
+    onUnreadable: records => warn(`${records.length} work record${records.length === 1 ? '' : 's'} could not be read, so whether ${records.length === 1 ? 'it carries' : 'they carry'} this work's tickets is unknown, and those are not moved: ${records.join(', ')}`),
+  }))(key)
+  return keys.flatMap(key => {
+    const route = routeTicket(cfg, work, key)
+    if (untoldBecause(key, route)) return []
+    const move = plannedMove(key, route, trackerProviders()[route.kind], moment, lookup)
+    return move ? [move] : []
+  })
+}
+
+// The state a planned move ends in.
+const moveTarget = m => transitionPath(m.route.config, m.moment).at(-1)
+
+// Makes one move and says what it did. A tracker failure is a warning: a move is a write-back,
+// never a reason for the command to stop. Answers the last line a comment written with it ends
+// with: none where the ticket moved or was already there, and otherwise why rig did not move it.
+function moveTicket (m) {
+  if (m.skip) { (m.warn ? warn : step)(m.skip); return m.footer }
+  const target = moveTarget(m)
+  let moved = null
+  const failed = trackerFailure(() => { moved = m.tracker.transition(m.key, m.moment, m.route) })
+  if (failed) {
+    warn(`${m.key}: could not move to ${target} (${failed})`)
+    return `rig could not move this ${m.tracker.noun} to ${target}: move it yourself.`
+  }
+  if (moved.stays) {
+    step(moved.stays)
+    return `rig left this ${m.tracker.noun} in ${moved.from}: move it yourself if it belongs in ${target}.`
+  }
+  if (!moved.hops.length) step(`${m.key} is already in ${moved.to}`)
+  else step(`moved ${m.key}: ${[moved.from, ...moved.hops].join(' -> ')}`)
+  return null
+}
+
+const moveTickets = moves => { for (const m of moves) moveTicket(m) }
+
+// A move as a dry run says it.
+const describeMove = m => m.skip || `move ${m.key} to ${moveTarget(m)}`
+const sayMoves = moves => { for (const m of moves) say(`  ${describeMove(m)}`) }
+
 // On close, every ticket gets a comment with the PR links, in the tracker its org keeps
 // (`routeTicket`). GitHub tickets also close when every PR is merged, unless another open work
-// still carries the ticket (`carriedElsewhere`); Jira and Linear tickets never do: moving one is
-// org workflow, not rig's. An abandon writes nothing on a ticket another open work carries, in
-// any tracker. `states` covers every attached repo, missing worktrees included, and what it
+// still carries the ticket (`carriedElsewhere`). Jira and Linear tickets never close: their
+// workflow is the org's, and rig moves one only where the org maps `landed` to its own states
+// (ADR 0007), when every PR merged and no other open work carries it. An abandon writes nothing
+// on a ticket another open work carries, in any tracker. `states` covers every attached repo, missing worktrees included, and what it
 // *means* is `workState`'s to say (decision 62): a ticket left open and a `close` that refused
 // now answer for the same reason, instead of each deriving "merged" its own way.
 //
 // The writes are worked out here and made by `writeTickets` after the teardown, so the dry run,
 // the abandon's preview and the close itself read one list and cannot disagree about it. Each
-// entry is a ticket: `{ key, route, tracker, body, close, said, saidWarn }` comments `body`,
-// closes the ticket too when `close`, and says `said` once done (as a warning when `saidWarn`);
+// entry is a ticket: `{ key, route, tracker, body, footer, move, close, said, saidWarn }` comments
+// `body`, closes the ticket too when `close`, and says `said` once done (as a warning when
+// `saidWarn`). Where there is a `move` (`plannedMove`), it is made first and decides the
+// comment's last line; otherwise `footer` is that line, where there is one.
 // `{ key, skip, warn }` writes nothing, and `skip` is the line that says why. Working the list
 // out writes to no tracker, though it reads GitHub for a repo's visibility and the data root for
 // the other works that carry a ticket.
@@ -1844,15 +1850,15 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
   }
   // Read once for every ticket this close tells, the work's and its stages' alike.
   const carriers = closeCarriers(cfg, work)
-  // A work that declined a ticket can still have slices that carry one, so the stages are
-  // written back either way.
-  if (!keys.length) return stageWrites(cfg, work, stages, { abandoned, carriers })
 
   // The same stack `close` refused on, so the comment that explains a forced close can name
   // the slice that never landed. Without it `workState` reached a second, kinder verdict here
   // than the one the operator just forced past, and `reasonFor`'s slice line was unreachable.
   const { done: merged, reason, repos } = workState(work, states, { stages })
   const prs = repos.filter(v => v.pr).map(v => `- ${v.repo}: ${v.pr.url}`)
+  // A work that declined a ticket can still have slices that carry one, so the stages are
+  // written back either way, and told whether the work landed, which moves a slice's ticket.
+  if (!keys.length) return stageWrites(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs }, carriers })
   // `forcedAt` records the decision where only rig can read it (decision 77), and the ticket
   // is what someone who was not the operator reads. A close that tore down past an open pull
   // request must not be indistinguishable there from one that had nothing to get past — that
@@ -1868,40 +1874,40 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
 
   // Per ticket, because whether the context doc may be linked is a question about the repo the
   // ticket is in (`mayLink`), and whether another work still carries it is a question about the key.
-  const githubBody = (link, kept) => [
+  const closingBody = (link, kept) => [
     `${opening}${kept ? keptClause(kept, link) : ''}`,
     ...(prs.length ? ['', ...prs] : []),
     ...contextDocLines(work.id, link),
   ].join('\n')
   const writes = [...untold]
-  for (const { key, route, tracker } of told.filter(t => t.tracker.closes)) {
-    const [repo] = key.split('#')
+  for (const { key, route, tracker } of told.filter(t => t.tracker.can.close)) {
     // Asked of a ticket this close would otherwise close, and of every ticket an abandon would tell.
     const found = abandoned || merged ? carriers(key) : null
     if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    const link = linkOrSay(repo)
+    const link = mayLinkOn(cfg, tracker, key)
     const kept = !abandoned && found && keptOpen(found) ? found : null
     const { said, saidWarn } = abandoned ? { said: `commented on ${key} (left open: abandoned)` }
       : !merged ? { said: `commented on ${key} (left open: ${reason})` }
         : kept ? keptSaid(key, kept)
           : { said: `closed ${key}` }
-    writes.push({ key, route, tracker, body: githubBody(link, kept), close: !abandoned && merged && !kept, said, saidWarn })
+    writes.push({ key, route, tracker, body: closingBody(link, kept), close: !abandoned && merged && !kept, said, saidWarn })
   }
 
-  // A Jira or Linear reader may have no access to the data root, but the link is no leak
-  // there: neither is public the way a GitHub repo can be.
-  const projectBody = footer => [
+  // A reader of a tracker rig does not close in (Jira, Linear) may have no access to the data
+  // root, but the link is no leak there: neither is public the way a GitHub repo can be.
+  const projectBody = [
     abandoned
       ? '`rig close --abandoned` ran. The work was stopped without finishing.'
       : `\`${ranCmd}\` ran.${overridden}${merged ? ' Every attached PR is merged.' : ` ${reason}`}`,
     ...(prs.length ? ['', ...prs] : []),
     ...contextDocLines(work.id, true),
-    '', footer,
   ].join('\n')
-  for (const { key, route, tracker } of told.filter(t => !t.tracker.closes)) {
+  for (const { key, route, tracker } of told.filter(t => !t.tracker.can.close)) {
     const found = abandoned ? carriers(key) : null
     if (found && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    writes.push({ key, route, tracker, body: projectBody(tracker.footer), close: false, said: `commented on ${key}` })
+    // Moved where the org maps `landed` and the work did land.
+    const move = !abandoned && merged ? plannedMove(key, route, tracker, 'landed', carriers) : null
+    writes.push({ key, route, tracker, body: projectBody, footer: footerFor(tracker, route.config), close: false, said: `commented on ${key}`, ...(move ? { move } : {}) })
   }
 
   return [...writes, ...stageWrites(cfg, work, stages, { abandoned, landing: { done: merged, reason, prs }, carriers })]
@@ -1909,11 +1915,13 @@ function ticketWrites (cfg, work, states, { abandoned = false, stages = [] } = {
 
 // A stage's own tickets, told what became of the slice they were opened for.
 //
-// This is the one moment rig speaks to a tracker, bar a `rig reopen` undoing it, and a stage's
-// ticket is written back here with every other rather than the moment its pull requests merge —
-// one outward-facing act, not a new rule about when rig speaks. A slice that landed closes its ticket; one that did
-// not is commented on and left open, because whether the slice is still wanted is not rig's
-// answer any more than an abandoned work's is.
+// A stage's ticket is written back here, at the close, with every other, rather than the moment
+// its pull requests merge: one outward-facing act, not a new rule about when rig speaks. A slice
+// that landed closes its ticket; one that did not is commented on and left open, because whether
+// the slice is still wanted is not rig's answer any more than an abandoned work's is. In a tracker
+// rig does not close in, a slice's ticket moves where the org maps `landed` (ADR 0007), once the
+// slice and the work have both landed; it is never moved at `started` or `prOpened`, which are
+// the work's own tickets' moments.
 //
 // **One comment per ticket, whatever roles it holds** (hugoforte/rig#229). A key two slices
 // carry is told about both, and a key that is also one of the work's tickets is told here
@@ -1963,20 +1971,21 @@ function stageWrites (cfg, work, stages, { abandoned, landing = null, carriers }
     const tracker = trackerProviders()[route.kind]
     // A slice that landed closes its ticket only when no other open work carries it either, and
     // an abandon says nothing on one another open work carries.
-    const found = abandoned || (closes && tracker.closes) ? carriers(key) : null
+    const found = abandoned || (closes && tracker.can.close) ? carriers(key) : null
     if (abandoned && keptOpen(found)) { writes.push(notOnShared(key, found)); continue }
-    if (!tracker.closes) {
-      writes.push({ key, route, tracker, body: `${body(true)}\n\n${tracker.footer}`, close: false, said: `commented on ${key} (stage ${names})` })
+    if (!tracker.can.close) {
+      // Moved where it would close, and only once the work landed too, as a work's own ticket is.
+      const move = closes && landing?.done ? plannedMove(key, route, tracker, 'landed', carriers) : null
+      writes.push({ key, route, tracker, body: body(true), footer: footerFor(tracker, route.config), close: false, said: `commented on ${key} (stage ${names})`, ...(move ? { move } : {}) })
       continue
     }
-    const [repo] = key.split('#')
     const kept = closes && keptOpen(found) ? found : null
     const why = stuck?.prUnknown && !stuck.withdrawn ? `GitHub would not say whether stage ${stuck.branch} landed`
       : stuck ? `stage ${stuck.branch} did not land` : abandoned ? 'abandoned' : landing?.reason
     const { said, saidWarn } = kept ? keptSaid(key, kept, ` (stage ${names})`)
       : closes ? { said: `closed ${key} (stage ${names} landed)` }
         : { said: `commented on ${key} (left open: ${why})` }
-    writes.push({ key, route, tracker, body: body(linkOrSay(repo), kept), close: closes && !kept, said, saidWarn })
+    writes.push({ key, route, tracker, body: body(mayLinkOn(cfg, tracker, key), kept), close: closes && !kept, said, saidWarn })
   }
   return writes
 }
@@ -2122,7 +2131,7 @@ function regenerate (cfg, work) {
     // One `gh pr list` per repo, which is the price of this file not still saying `main`
     // after a PR is repointed. It is the only GitHub call a plain `rig save` makes, and a
     // refusal costs a label, never the file.
-    lines.push(`- Base: \`${baseLabel(prAndBase(r, work.branch))}\`${c?.stack ? ` · Stack: ${c.stack}` : ''}`)
+    lines.push(`- Base: \`${baseLabel(prAndBase(cfg, r, work.branch))}\`${c?.stack ? ` · Stack: ${c.stack}` : ''}`)
     if (c?.setup?.length) lines.push(`- Setup: ${c.setup.map(s => `\`${s}\``).join(' · ')}`)
     if (c?.check?.length) lines.push(`- Check: ${c.check.map(s => `\`${s}\``).join(' · ')}`)
     if (c?.docs?.length) lines.push(`- Docs: ${c.docs.map(s => `\`${s}\``).join(' · ')}`)
@@ -2281,27 +2290,6 @@ const commitAs = (subject, detail) =>
 
 const cmds = {}
 
-// `--tracker org=github:owner/repo,org2=jira:PROJ,org3=linear:ABC,org4=none` -> the rig.json
-// shape. A Linear team key is optional: without one, rig comments on and reads the org's
-// tickets but cannot open one.
-function parseTrackerFlag (spec) {
-  const out = {}
-  for (const part of spec.split(',').map(s => s.trim()).filter(Boolean)) {
-    const m = /^([^=:]+)=(github|jira|linear|none)(?::(.+))?$/.exec(part)
-    if (!m) die(`--tracker: cannot read "${part}" (want org=github:owner/repo, org=jira:KEY, org=linear[:TEAM], or org=none)`)
-    const [, org, kind, arg] = m
-    if (kind === 'github' && !/^[\w.-]+\/[\w.-]+$/.test(arg || '')) die(`--tracker: ${org}=github needs :owner/repo`)
-    if (kind === 'jira' && !/^[A-Z][A-Z0-9]+$/.test(arg || '')) die(`--tracker: ${org}=jira needs :PROJECTKEY (upper case, as in ticket keys)`)
-    if (kind === 'linear' && arg !== undefined && !/^[A-Z][A-Z0-9]+$/.test(arg)) die(`--tracker: ${org}=linear takes :TEAMKEY (upper case, as in issue keys)`)
-    if (kind === 'none' && arg) die(`--tracker: ${org}=none takes no argument`)
-    out[org] = kind === 'github' ? { kind, repo: arg }
-      : kind === 'jira' ? { kind, project: arg }
-        : kind === 'linear' ? { kind, ...(arg ? { team: arg } : {}) }
-          : { kind }
-  }
-  return out
-}
-
 // A data root needs a first commit before anything else works: `main` must exist for
 // issue links (blob/main/...), and rig.json must exist for `init --orgs` to merge into.
 // Idempotent: does nothing when HEAD already exists.
@@ -2310,7 +2298,7 @@ function ensureFirstCommit (target, name) {
   if (!exists(path.join(target, 'README.md'))) {
     writeText(path.join(target, 'README.md'), `# ${name}
 
-The data root for [rig](https://github.com/hugoforte/rig): the repo catalogue, the org docs, the work records and \`rig.json\`. Private — this is everything rig knows about these orgs.
+The data root for [rig](${RIG_URL}): the repo catalogue, the org docs, the work records and \`rig.json\`. Private — this is everything rig knows about these orgs.
 
 rig finds this checkout through \`dataRoot\` in its \`rig.local.json\`. Records commit straight to \`main\`; rig reads the working tree, so a record on a branch is invisible until merged.
 `)
@@ -2383,12 +2371,12 @@ function joinOrCreateDataRepo (spec, named) {
   // Everything from here asks GitHub. A lookup gh could not answer throws rather than reading
   // as "does not exist", which would send an existing repo down the create path.
   let existing = false
-  const unasked = trackerFailure(() => { existing = github().repoExists(spec) })
+  const unasked = trackerFailure(() => { existing = host().repoExists(spec) })
   if (unasked) die(`could not ask GitHub whether ${spec} exists (${unasked}) — joining or creating a data repo needs it`)
 
   if (existing) {
     step(`joining ${spec}: cloning to ${target}`)
-    github().clone(spec, target)
+    host().clone(spec, target)
     // A repo with no commits clones fine and is useless; give it its first commit.
     if (ensureFirstCommit(target, name)) {
       pushFirstCommit(target)
@@ -2401,7 +2389,7 @@ function joinOrCreateDataRepo (spec, named) {
   // creates the repo from it and pushes with its own credentials.
   step(`${spec} does not exist: creating it, private`)
   ensureDataRootCheckout(target)
-  const notCreated = trackerFailure(() => github().createRepo(spec, { source: target, description: 'rig data root: repo catalogue and work records' }))
+  const notCreated = trackerFailure(() => host().createRepo(spec, { source: target, description: 'rig data root: repo catalogue and work records' }))
   if (notCreated) {
     fs.rmSync(target, { recursive: true, force: true })
     die(`could not create ${spec}: ${notCreated}\n` +
@@ -2542,17 +2530,13 @@ cmds.init = ({ flags }) => {
     ok('set core.longpaths=true (MAX_PATH would otherwise break deep node_modules)')
   }
   // git is already required above; gh is optional until something needs GitHub.
-  const auth = github().auth()
+  const auth = host().auth()
   if (auth === 'missing') warn('gh not found on PATH — org resolution, PR state and --ticket need it')
   else if (auth === 'unauthenticated') warn('gh is not authenticated — org resolution and PR state need it (gh auth login)')
-  // twg only matters to orgs tracked in Jira; DESIGN.md decision 29 no longer bars it
-  // (docs/adr/0001-jira-via-twg.md), but it stays irrelevant to a GitHub-only setup.
-  if (Object.values(cfg.tracker || {}).some(t => t.kind === 'jira') && !jira().present()) {
-    warn('twg not found on PATH — Jira ticket creation, fetch and write-back need it')
-  }
-  if (Object.values(cfg.tracker || {}).some(t => t.kind === 'linear')) {
-    const key = linearKeyState()
-    if (!key.present) warn(`${key.problem || 'no Linear API key'}: Linear ticket creation, fetch and write-back need one (LINEAR_API_KEY, or rig.local.json's linear.keyFile)`)
+  // A tracker's own tool or key only matters to orgs tracked in it: twg is irrelevant to a
+  // GitHub-only setup. gh, already said above as the host's, is not said twice.
+  for (const result of trackerChecks(cfg.tracker)) {
+    if (!result.ok && !(result.tool === 'gh' && auth !== 'ok')) warn(`${result.line}: ${result.fix}`)
   }
 
   say('')
@@ -2648,7 +2632,7 @@ cmds.new = ({ flags, positional }) => {
 
   const keys = (flags.key || '').toString().split(',').map(s => s.trim()).filter(Boolean)
   for (const k of keys) {
-    if (!isProjectKey(k) && !isGithubKey(k)) die(`--key "${k}" is neither PROJ-123 nor owner/repo#n`)
+    if (!isTicketKey(k)) die(`--key "${k}" is neither PROJ-123 nor owner/repo#n`)
   }
   // The branch prefix is the release check's bump (ADR 0004), so a type it does not know is
   // refused here, when the branch is named, rather than on the pull request.
@@ -2665,7 +2649,7 @@ cmds.new = ({ flags, positional }) => {
   const parent = flags.parent
   if (parent !== undefined) {
     if (!flags.ticket) die('--parent only makes sense with --ticket')
-    if (typeof parent !== 'string' || !isProjectKey(parent)) {
+    if (typeof parent !== 'string' || !routesByOrg(parent)) {
       die(`--parent wants a Jira key like PROJ-123${typeof parent === 'string' ? ` — not "${parent}"` : ''}`)
     }
   }
@@ -2685,12 +2669,16 @@ cmds.new = ({ flags, positional }) => {
   // (DESIGN.md decision 146).
   const isParent = name => name.trim().toLowerCase() === 'parent'
   if (fieldOverrides.some(o => isParent(o.split('=')[0]))) die('--field parent is not a field rig sets — pass --parent <key> instead')
+  // A key in the id is the work's ticket as surely as one passed with --key.
+  const idKey = /^([A-Z][A-Z0-9]+-\d+)/.exec(id)?.[1] ?? ''
   if (flags.ticket) {
     const t = trackerFor(cfg, flags.org)
     if (Object.keys(t.fields || {}).some(isParent)) {
       die(`"parent" in ${t.org}'s rig.json fields is not a field rig sets — remove it, and pass --parent <key> to rig new`)
     }
-    if (t.kind === 'linear' && !t.team) die(noLinearTeam(t))
+    // Only where a ticket will be created: a work that already has one ignores --ticket below,
+    // and a dry run is checked by the preview, after it knows whether the work has one.
+    if (!dryRun && !keys.length && !idKey) trackerToCreateIn(cfg, flags.org, fieldOverrides)
   }
   // The ticket decision must be explicit whenever it could matter (DESIGN direction:
   // "gates, not stages"). A data root with no live tracker anywhere has no decision to make.
@@ -2711,6 +2699,15 @@ cmds.new = ({ flags, positional }) => {
   if (owner) die(`work "${id}" belongs to data root "${owner}" — pick another id`)
   if (dryRun) {
     if (existing?.tickets?.length) { warn(`${id} already has a ticket (${existing.tickets.join(', ')}) — nothing to preview`); return }
+    // The real run binds these and ignores --ticket, so it is their moves that are previewed.
+    const has = keys.length ? keys : idKey ? [idKey] : []
+    if (has.length) {
+      warn(`--ticket would be ignored: the work would have ${has.join(', ')}`)
+      for (const m of plannedMoves(cfg, { id, tickets: has, repos: [] }, 'started')) {
+        say(m.skip || `would move ${m.key} to ${moveTarget(m)}, as transitions.started in rig.json maps`)
+      }
+      return
+    }
     createTicket(cfg, { id, title: flags.title || existing?.title || '' }, brief, flags.org, { dryRun: true, fields: fieldOverrides, parent })
     return
   }
@@ -2728,23 +2725,22 @@ cmds.new = ({ flags, positional }) => {
   // the tracker the org keeps, used wherever `--title`/stdin didn't already supply one. The
   // work has no repos yet, so every org in the data root is asked which tracker holds it.
   let fetched = null
-  const projectKey = keys.find(isProjectKey)
+  const projectKey = keys.find(routesByOrg)
   const route = projectKey ? trackerOfKey(cfg.tracker, projectKey, cfg.orgs || []) : null
   if (route?.kind === 'ambiguous') warn(`${projectKey}: not fetched, ${route.reason}`)
-  const reader = route && trackerProviders()[route.kind]?.getIssue
-  if (reader) {
-    try { fetched = reader(projectKey, route) } catch (e) {
+  const reader = route && trackerProviders()[route.kind]
+  if (reader?.can.fetch) {
+    try { fetched = reader.fetch(projectKey, route) } catch (e) {
       if (!(e instanceof TrackerError)) throw e
-      warn(`could not fetch ${projectKey} from ${trackerProviders()[route.kind].label}: ${e.message}`)
+      warn(`could not fetch ${projectKey} from ${reader.label}: ${e.message}`)
     }
   }
   const title = flags.title || fetched?.title || ''
 
-  const idKey = /^([A-Z][A-Z0-9]+-\d+)/.exec(id)?.[1] ?? ''
   // Only a PROJ-123 key goes in the branch name. GitHub keys carry `#` and `/`, and the
   // PR body names those instead: `Fixes` where its merge is the work landing (`closedByPr`),
   // and otherwise `Tickets:` on each PR whose readers can read the ticket (`ticketOffPr`).
-  const branchKey = keys.find(isProjectKey) || idKey
+  const branchKey = keys.find(routesByOrg) || idKey
   const branchSlug = flags.slug || slug(title || id.replace(/^[A-Z][A-Z0-9]+-\d+-?/, '') || id)
   const branch = flags.branch ||
     `${type}/${branchKey ? branchKey + '-' : ''}${branchSlug}`.replace(/-$/, '')
@@ -2789,6 +2785,9 @@ cmds.new = ({ flags, positional }) => {
       saveWork(cfg, work)
     }
   }
+  // The ticket is bound, so the work has started on it, where the org maps `started`; a work
+  // that declined one moves nothing (`plannedMoves`).
+  moveTickets(plannedMoves(cfg, work, 'started'))
 
   ok(`created work ${C.bold(id)}`)
   say(`  record   ${recordFile(id)}`)
@@ -2922,7 +2921,7 @@ function topBranch (cfg, work, entry) {
   const landed = b => {
     if (branchRecord(entry, b)?.pr) return true
     let pr = null
-    trackerFailure(() => { pr = github().prForBranch(org, repo, b) })
+    trackerFailure(() => { pr = hostFor(org, cfg).prForBranch(org, repo, b) })
     return pr?.state === 'MERGED'
   }
   const top = stageOrder(work, [chain]).filter(s => !withdrawalOf(s)).map(s => s.branch)
@@ -2934,13 +2933,13 @@ function topBranch (cfg, work, entry) {
 // The open pull requests stacked on `top` that the record does not know, followed up the
 // stack while it is one line. Two landing on the same branch is a fork, returned as it is:
 // which of them is the work is not something rig can tell.
-function stackedAbove (work, entry, top) {
+function stackedAbove (cfg, work, entry, top) {
   const known = new Set([work.branch, ...work.stages.map(s => s.branch)])
   const line = []
   let fork = []
   for (let at = top; ;) {
     let onto = []
-    const error = trackerFailure(() => { onto = github().prsOnto(entry.org, entry.repo, at) })
+    const error = trackerFailure(() => { onto = hostFor(entry.org, cfg).prsOnto(entry.org, entry.repo, at) })
     if (error) return { line, fork, error }
     onto = onto.filter(pr => !known.has(pr.branch))
     if (onto.length !== 1) { fork = onto; break }
@@ -2952,9 +2951,9 @@ function stackedAbove (work, entry, top) {
 }
 
 // Why a branch could not be put back, in its pull request's terms.
-function whyAbsent (entry, branch) {
+function whyAbsent (cfg, entry, branch) {
   let pr = null
-  const error = trackerFailure(() => { pr = github().prForBranch(entry.org, entry.repo, branch) })
+  const error = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (error) return `GitHub would not say whether it had a PR (${error})`
   if (!pr) return 'it has no PR, so it was never pushed from the machine that made it'
   return `PR #${pr.number} ${pr.state} ${pr.url}`
@@ -2970,7 +2969,7 @@ function restoreRepo (cfg, work, entry, { tip = false, setup = false } = {}) {
   const t = trees(cfg)
   t.fetch({ org, repo })
   const top = topBranch(cfg, work, entry)
-  const above = stackedAbove(work, entry, top)
+  const above = stackedAbove(cfg, work, entry, top)
   const tipBranch = above.line.at(-1)?.branch
   let branch = tip && tipBranch ? tipBranch : top
   let from = t.checkOut({ org, repo, branch, dest })
@@ -2980,7 +2979,7 @@ function restoreRepo (cfg, work, entry, { tip = false, setup = false } = {}) {
     from = t.checkOut({ org, repo, branch, dest })
   }
   if (!from) {
-    warn(`${repo}: ${branch} is on neither the remote nor the mirror — not recreated; ${whyAbsent(entry, branch)}`)
+    warn(`${repo}: ${branch} is on neither the remote nor the mirror — not recreated; ${whyAbsent(cfg, entry, branch)}`)
     return false
   }
   prepareWorktree(cfg, org, repo, dest)
@@ -3079,7 +3078,7 @@ cmds.restore = ({ flags, positional }) => {
   const cfg = config()
   const chat = chatFlag(flags)
   const work = loadWork(cfg, findWorkId(cfg, positional[0] || flags.work))
-  if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'} — there is nothing to restore${landedPrs(work) ? '' : ` (\`rig reopen ${work.id}\` if that was a mistake)`}`)
+  if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'} — there is nothing to restore${landedPrs(cfg, work) ? '' : ` (\`rig reopen ${work.id}\` if that was a mistake)`}`)
   if (!work.repos.length) die(`${work.id} has no repos attached — there is nothing to restore`)
   restoreFolder(cfg, work, { tip: !!flags.tip, setup: !!flags.setup })
   if (chat) bindChat(cfg, work, chat)
@@ -3114,8 +3113,8 @@ function restoreFolder (cfg, work, { tip = false, setup = false } = {}) {
 
 // `from` becomes `to` in the record, in its place, or goes when there is no `to`. Wherever it
 // is held: the work's own tickets and every stage's, because an issue that moved has a new
-// number whichever list named it. Never the tracker: rig speaks to one only at `rig close`
-// and at a `rig reopen` undoing one, and a ticket the record stops naming is told nothing.
+// number whichever list named it. Never the tracker: a correction is the record's, and a ticket
+// the record stops naming, or starts naming in another's place, is told nothing and not moved.
 function correctTicket (cfg, work, from, to) {
   const held = [...new Set([work.tickets, ...work.stages.map(s => s.tickets || [])].flat())]
   if (!held.includes(from)) die(`${from} is not recorded on ${work.id} — it has ${held.join(', ') || 'no tickets'}`)
@@ -3144,7 +3143,7 @@ cmds.ticket = ({ flags, positional }) => {
     return correctTicket(cfg, work, flags.remove)
   }
   const key = positional[0] || die(`rig ticket wants a key\n${usageOf('ticket')}`)
-  if (!isProjectKey(key) && !isGithubKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#n`)
+  if (!isTicketKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#n`)
   if (flags.replaces !== undefined) {
     if (flags.replaces === true) die('--replaces needs the key it replaces')
     if (flags.replaces === key) die(`${key} cannot replace itself`)
@@ -3156,6 +3155,8 @@ cmds.ticket = ({ flags, positional }) => {
   commitAs(id, key)
   saveWork(cfg, work)
   ok(`recorded ${key} on ${id}`)
+  // Bound later, it is started on now, as one `rig new` binds is.
+  moveTickets(plannedMoves(cfg, work, 'started', [key]))
 }
 
 // The chats a work has run in, oldest first: each a link the agent host gave, and the date it
@@ -3565,9 +3566,9 @@ cmds.detach = ({ flags, positional }) => {
 // take the whole listing down; the caller shows the state as unknown, and `close` treats
 // unknown as a blocker. A refused lookup leaves the recorded base in place and keeps
 // `prError` beside it, so no caller can pass the record off as the live answer.
-function prAndBase (entry, branch) {
+function prAndBase (cfg, entry, branch) {
   const s = { pr: null, base: entry.base, recordedBase: entry.base }
-  s.prError = trackerFailure(() => { s.pr = github().prForBranch(entry.org, entry.repo, branch) })
+  s.prError = trackerFailure(() => { s.pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (s.pr?.base) s.base = s.pr.base
   return s
 }
@@ -3586,7 +3587,7 @@ const baseLabel = s => s.prError ? `${s.recordedBase} (recorded — GitHub would
   : s.recordedBase
 
 function repoState (cfg, entry, branch) {
-  const s = { repo: entry.repo, ...prAndBase(entry, branch) }
+  const s = { repo: entry.repo, ...prAndBase(cfg, entry, branch) }
   return Object.assign(s, trees(cfg).state({ dir: entry.path, base: s.base, recordedBase: entry.base, branch }))
 }
 
@@ -3613,7 +3614,7 @@ function relativeAge (iso) {
 // `error` carries a refused lookup: a consumer measuring cycle time has to tell "GitHub would
 // not say" from "there is none", and a null that means both is how a work silently leaves
 // the numerator.
-function prTiming (entry, pr) {
+function prTiming (cfg, entry, pr) {
   // The PR's own base when it has one: a stacked branch measured from `main` dates itself
   // to the first commit of the PR underneath it, which is not when this work started.
   const fromBranch = () => branchFirstCommitAt(entry, pr?.base)
@@ -3621,7 +3622,7 @@ function prTiming (entry, pr) {
   let times = null
   // A PR gh could not read throws, and one gh answered with nothing is null; neither is a PR
   // nobody reviewed. Left as a plain null, that work leaves the review figures without a trace.
-  const error = trackerFailure(() => { times = github().prTimeline(entry.org, entry.repo, pr.number) }) ||
+  const error = trackerFailure(() => { times = hostFor(entry.org, cfg).prTimeline(entry.org, entry.repo, pr.number) }) ||
     (times ? undefined : `GitHub would not answer for ${entry.org}/${entry.repo}#${pr.number}`)
   if (!times) return { firstCommitAt: fromBranch(), error }
   return { ...times, firstCommitAt: times.firstCommitAt || fromBranch(), error }
@@ -3636,19 +3637,19 @@ function prTiming (entry, pr) {
 // The merged pull request on one branch of a work, as `rig close` and `rig backfill` store it:
 // `{ pr, base }` once it merged and its facts were read, `{}` while it has not merged, and
 // `{ error }` when GitHub or git would not say.
-function mergedPrRecord (entry, branch) {
+function mergedPrRecord (cfg, entry, branch) {
   let pr = null
-  const prError = trackerFailure(() => { pr = github().prForBranch(entry.org, entry.repo, branch) })
+  const prError = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (prError) return { error: prError }
   if (!pr || pr.state !== 'MERGED') return {}
-  const { record, error } = terminalPr(entry, pr)
+  const { record, error } = terminalPr(cfg, entry, pr)
   return error ? { error } : { pr: record, base: pr.base || null }
 }
 
-function terminalPr (entry, pr) {
+function terminalPr (cfg, entry, pr) {
   // The one place that decides what terminal means, rather than each caller deciding again.
   if (!pr || pr.state !== 'MERGED') return { error: `${entry.repo}: PR is ${pr ? pr.state.toLowerCase() : 'absent'}, not merged` }
-  const timing = prTiming(entry, pr)
+  const timing = prTiming(cfg, entry, pr)
   if (timing.error) return { error: timing.error }
   // Without the first commit there is no start line, and a record is what stops rig asking
   // again — so an incomplete one would cache the missing half of every cycle time forever.
@@ -3769,7 +3770,7 @@ function repoEntryJson (cfg, entry, branch, live) {
     const { title: _title, body: _body, labels: _labels, additions: _additions, deletions: _deletions, changedFiles: _changedFiles, ...pr } = s.pr
     out.pr = pr
   } else out.pr = null
-  const timing = prTiming(entry, s.pr)
+  const timing = prTiming(cfg, entry, s.pr)
   out.firstCommitAt = timing.firstCommitAt ?? null
   // One refusal, two things left unknown: where the work started, and whether it was ever
   // reviewed. Both are named, because a consumer counting either would otherwise count a
@@ -4543,7 +4544,7 @@ cmds.next = ({ flags }) => {
       : repos.filter((r, i) => {
         if (r.pr?.state !== 'OPEN') return false
         const spec = repoSpec(work.repos[i])
-        const link = mayLink(spec)
+        const link = mayLink(cfg, spec)
         if (link === null) return false
         const tickets = namingUnknown(work, prTickets(cfg, work, stack, spec), ticketsOnPr(r.pr.body))
         return !prSaysRecord(r.pr, prText(cfg, work, stack, { spec, link, number: r.pr.number, tickets }))
@@ -4553,7 +4554,7 @@ cmds.next = ({ flags }) => {
     leftover: leftHere(cfg, work),
     // Asked of a repo with no PR, which is the only kind the offer it goes beside can name.
     bumps: work.closedAt ? [] : repos.flatMap((r, i) => {
-      const release = !r.pr && !r.merged && r.pushed ? releaseAsked(work.repos[i], work.branch) : null
+      const release = !r.pr && !r.merged && r.pushed ? releaseAsked(cfg, work.repos[i], work.branch) : null
       return release ? [{ repo: r.repo, release }] : []
     }),
     // Only this work's repos, not the whole catalogue: `doctor` reports every draft in the
@@ -4567,7 +4568,7 @@ cmds.next = ({ flags }) => {
     docs: repos.length && repos.every(r => r.merged) ? docsTargets(work) : [],
     // Only what `rig stage --link` would link: an answer GitHub will not give offers nothing.
     unstacked: work.repos.filter(entry => {
-      const s = stageStack(stack, entry, work.branch)
+      const s = stageStack(cfg, stack, entry, work.branch)
       return !!s && !s.unknown && !s.problem && !s.linked
     }).map(entry => entry.repo),
     // One more lookup per open work-branch PR, and only here: `rig next` is the one command
@@ -4576,7 +4577,7 @@ cmds.next = ({ flags }) => {
     reviews: phaseOf(work, repos) !== 'reviewing' ? [] : repos.flatMap((r, i) => {
       if (r.pr?.state !== 'OPEN' || !r.pr.number) return []
       const { org, repo: name } = work.repos[i]
-      const review = github().prReview(org, name, r.pr.number)
+      const review = hostFor(org, cfg).prReview(org, name, r.pr.number)
       const checks = review?.checks ?? null
       if (!['FAILURE', 'ERROR'].includes(checks)) return [{ repo: r.repo, unresolved: review?.unresolved ?? null, checks }]
       // Whether the base moved past the branch: `rig pr`'s base check (#208), asked here for a
@@ -4722,8 +4723,8 @@ function closedByPr (cfg, work, stack, spec) {
   if (stack.some(st => !st.landed && !st.withdrawn)) return []
   const withdrawn = work.stages.filter(withdrawalOf).flatMap(st => st.tickets || [])
   const carriers = carriedElsewhere(cfg, work)
-  return (work.tickets || []).filter(k => isGithubKey(k) && !withdrawn.includes(k) &&
-    k.split('#')[0].toLowerCase() === spec.toLowerCase() && !keptOpen(carriers(k)))
+  return (work.tickets || []).filter(k => !withdrawn.includes(k) &&
+    placeOfKey(k)?.toLowerCase() === spec.toLowerCase() && !keptOpen(carriers(k)))
 }
 
 // The tickets the PR into `spec` carries: `fixes`, closed by its merge, and `named` on its
@@ -4774,9 +4775,9 @@ const prText = (cfg, work, stack, { spec, link, number, tickets }) => ({ title: 
 // as the `version` check's own `bumpFor` reads it (decision 130). Null on a repo that does not
 // release by bump (`releasesByBump`) or whose labels GitHub would not list, where the line
 // could be false, and for a branch that names no bump.
-function releaseAsked (entry, branch, prLabels = []) {
+function releaseAsked (cfg, entry, branch, prLabels = []) {
   let labels = null
-  trackerFailure(() => { labels = github().labels(entry.org, entry.repo) })
+  trackerFailure(() => { labels = hostFor(entry.org, cfg).labels(entry.org, entry.repo) })
   if (!labels || !releasesByBump(labels)) return null
   const { bump, reason } = bumpFor({ branch, labels: prLabels })
   if (!bump) return null
@@ -4802,6 +4803,9 @@ cmds.pr = ({ flags }) => {
   const work = openWork(cfg, flags)
   if (!work.repos.length) die(`${work.id} has no repos attached — there is nothing to open a PR on`)
   if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'}`)
+  // Every repo's host, before anything is asked or opened: a host.<org> rig cannot use refuses
+  // here, not after the PRs of the repos before it are open with their tickets left unmoved.
+  for (const entry of work.repos) hostFor(entry.org, cfg)
 
   const stack = work.stages.length ? stackOf(work, branchRows(cfg, work)) : []
   if (flags.refresh) return refreshPrs(cfg, work, stack)
@@ -4811,6 +4815,7 @@ cmds.pr = ({ flags }) => {
   if (unknown.length) return warn(`GitHub would not say what became of ${unknown.join(', ')} — not opening a PR`)
 
   const checked = checkedRepos(work)
+  let opened = 0
   for (const entry of work.repos) {
     const state = repoState(cfg, entry, work.branch)
     // Said beside the PR rather than instead of it: the PR is opened from the remote's work
@@ -4818,7 +4823,7 @@ cmds.pr = ({ flags }) => {
     if (onLandedStage(stack, state.on)) warn(`${entry.repo}: the worktree is still on ${state.on}, a stage that has landed — ${backToWorkBranch(work).map(c => `\`${c}\``).join(', then ')}`)
     if (state.prError) { warn(`${entry.repo}: GitHub would not say whether a PR exists (${state.prError}) — not opening one`); continue }
     const sayRelease = labels => {
-      const release = releaseAsked(entry, work.branch, labels)
+      const release = releaseAsked(cfg, entry, work.branch, labels)
       if (release) step(`${entry.repo}: this PR asks for ${release}`)
     }
     if (state.pr && state.pr.state === 'OPEN') {
@@ -4847,14 +4852,17 @@ cmds.pr = ({ flags }) => {
     if (verified?.state === 'unknown') step(`${entry.repo}: could not tell whether a check passed at this patch (${verified.error})`)
     const spec = repoSpec(entry)
     const tickets = prTickets(cfg, work, stack, spec)
-    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), tickets })
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(cfg, spec), tickets })
     let made = null
-    const failed = trackerFailure(() => { made = github().createPr(entry.org, entry.repo, { branch: work.branch, base, ...text }) })
+    const failed = trackerFailure(() => { made = hostFor(entry.org, cfg).createPr(entry.org, entry.repo, { branch: work.branch, base, ...text }) })
     if (failed) { warn(`${entry.repo}: could not open a PR (${failed})`); continue }
     sayTicketsLeftOff(spec, tickets)
     ok(`${entry.repo}: PR #${made.number} → ${base}  ${C.dim(made.url)}`)
     sayRelease([])
+    opened++
   }
+  // Only a run that opened a PR: a PR already open was moved for when it opened.
+  if (opened) moveTickets(plannedMoves(cfg, work, 'prOpened'))
 }
 
 // A repo's reading-page threshold. `problems` are for whoever is printing to say.
@@ -4863,22 +4871,24 @@ function pageThresholdOf (prPage, entry, catalog = loadCatalog()) {
 }
 
 // Where a page for this repo may go: `pageSite`'s answer, from what GitHub says. A big stack asks
-// once a run about a data root's site, and `fresh` asks again, which the write always does.
-function pageSiteOf (entry, { root = dataRoot(), fresh = false } = {}) {
+// once a run about a data root's site, and `fresh` asks again, which the write always does. The
+// site is the data root's own repo's, so it is asked of the default host; the code's repo is
+// asked of its org's host, from `cfg`, the config of the data root holding that org.
+function pageSiteOf (cfg, entry, { root = dataRoot(), fresh = false } = {}) {
   const site = s => {
     if (!fresh && current.pageSites.has(s)) return current.pageSites.get(s)
     const [org, name] = s.split('/')
     let found
-    const answer = trackerFailure(() => { found = github().pagesSite(org, name) }) ? undefined : found
+    const answer = trackerFailure(() => { found = host().pagesSite(org, name) }) ? undefined : found
     current.pageSites.set(s, answer)
     return answer
   }
   const rootSpec = dataRootSpec(root)
   const answer = !dataRemoteUrl(root) ? { none: true }
     : !rootSpec ? { elsewhere: true }
-      : { spec: rootSpec, visibility: visibilityOf(rootSpec), site: site(rootSpec) }
+      : { spec: rootSpec, visibility: visibilityOn(host(), rootSpec), site: site(rootSpec) }
   const spec = repoSpec(entry)
-  return pageSite({ spec, visibility: visibilityOf(spec), root: answer })
+  return pageSite({ spec, visibility: visibilityOf(cfg, spec), root: answer })
 }
 
 // The page recorded for this very PR. One recorded for another number, closed since and the branch
@@ -4897,7 +4907,7 @@ function pageFact (cfg, work, entry, pr, branch = work.branch, placed = null) {
   const page = pageOf(entry, branch, pr)
   const fact = { repo: branch === work.branch ? entry.repo : `${entry.repo} (${branch})`, size, threshold, due, page, prHead: pr?.head ?? null }
   if (due && !page) {
-    const { why, warning } = placed || pageSiteOf(entry)
+    const { why, warning } = placed || pageSiteOf(cfg, entry)
     if (why) fact.why = why
     if (warning) fact.warning = warning
   }
@@ -4912,7 +4922,7 @@ function pageFactBefore (cfg, work, entry, base) {
   const due = pageDue(size, threshold)
   const fact = { repo: entry.repo, size, threshold, due, page: null, prHead: null, upcoming: true }
   if (due) {
-    const { why, warning } = pageSiteOf(entry)
+    const { why, warning } = pageSiteOf(cfg, entry)
     if (why) fact.why = why
     if (warning) fact.warning = warning
   }
@@ -4954,7 +4964,7 @@ function pagesForNext (cfg, work, repos, states, stack) {
     return before ? [before] : []
   })
   facts.push(...openStagePrs(work, stack).map(({ entry, branch, pr }) => pageFact(cfg, work, entry, pr, branch)))
-  facts.push(...adoptedPrs(work).filter(row => row.pr).map(({ entry, branch, pr }) => pageFact(cfg, work, entry, pr, branch)))
+  facts.push(...adoptedPrs(cfg, work).filter(row => row.pr).map(({ entry, branch, pr }) => pageFact(cfg, work, entry, pr, branch)))
   for (const fact of facts) for (const problem of fact.threshold.problems) warn(`${fact.repo}: ${problem}`)
   return facts
 }
@@ -4964,11 +4974,11 @@ function pagesForNext (cfg, work, repos, states, stack) {
 // merged has no page to offer, and one GitHub would not say of is a row saying so, which `rig next`
 // passes over as it does a work branch's. The branch is what was adopted, as a stage is its branch,
 // so a new PR on it is the work's too, and `pageOf`'s number keeps the old page off it.
-function adoptedPrs (work, entries = work.repos) {
+function adoptedPrs (cfg, work, entries = work.repos) {
   const own = new Set(workBranches(work))
   return entries.flatMap(entry => (entry.branches || []).filter(b => b.adoptedAt && !own.has(b.branch)).flatMap(b => {
     let pr = null
-    const failed = trackerFailure(() => { pr = github().prForBranch(entry.org, entry.repo, b.branch) })
+    const failed = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, b.branch) })
     if (failed) return [{ entry, branch: b.branch, pr: null, adopted: true, error: `GitHub would not say whether a PR is open (${failed})` }]
     return pr?.state === 'OPEN' ? [{ entry, branch: b.branch, pr, adopted: true }] : []
   }))
@@ -5028,13 +5038,13 @@ function adoption (text, flags) {
   if (flags.adopt !== undefined && flags.disown !== undefined) die('--adopt and --disown undo each other — pass one')
   const verb = flags.adopt !== undefined ? 'adopt' : 'disown'
   if (flags.publish !== undefined) die(`--${verb} records whether a PR is the work's and publishes nothing — run --publish after it`)
-  const named = prFromUrl(text ?? '') || die(`--${verb} names a pull request by its URL: \`rig page https://github.com/<org>/<repo>/pull/<n> --${verb}\``)
+  const named = prFromUrl(text ?? '') || die(`--${verb} names a pull request by its URL: \`rig page ${host().prUrlShape} --${verb}\``)
   const cfg = config()
   const work = openWork(cfg, flags)
   if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'}`)
   const entry = work.repos.find(r => sameRepo(r, named)) || die(`${named.org}/${named.repo} is not attached to ${work.id} — a PR is adopted into a repo the work holds`)
   let pr = null
-  const failed = trackerFailure(() => { pr = github().prByNumber(entry.org, entry.repo, named.number) })
+  const failed = trackerFailure(() => { pr = hostFor(entry.org, cfg).prByNumber(entry.org, entry.repo, named.number) })
   if (failed) die(`GitHub would not say what ${named.url} is (${failed})`)
   if (!pr) die(`GitHub has no pull request at ${named.url}`)
   const which = `PR #${pr.number} on ${pr.branch}`
@@ -5064,12 +5074,12 @@ function adoption (text, flags) {
 function pagePrs (cfg, work, entries) {
   const stack = work.stages.length ? stackOf(work, branchRows(cfg, work)) : []
   const rows = entries.map(entry => {
-    const { pr, prError } = prAndBase(entry, work.branch)
+    const { pr, prError } = prAndBase(cfg, entry, work.branch)
     if (prError) return { entry, branch: work.branch, pr: null, error: `GitHub would not say whether a PR is open (${prError})` }
     if (pr?.state !== 'OPEN') return { entry, branch: work.branch, pr: null, error: 'no open PR, and a page describes one' }
     return { entry, branch: work.branch, pr }
   })
-  return [...rows, ...openStagePrs(work, stack, entries), ...adoptedPrs(work, entries)]
+  return [...rows, ...openStagePrs(work, stack, entries), ...adoptedPrs(cfg, work, entries)]
 }
 
 // Everything the skill needs to write one PR's page, and everything `rig page` says of it.
@@ -5078,7 +5088,7 @@ function pageReport (cfg, work, { entry, branch, pr, error, adopted = false }) {
   const label = side ? `${entry.repo} (${branch})` : entry.repo
   const base = { repo: entry.repo, label, spec: repoSpec(entry), stage: side && !adopted, adopted, page: pageOf(entry, branch, pr) }
   if (error) return { ...base, pr: null, error }
-  const placed = pageSiteOf(entry)
+  const placed = pageSiteOf(cfg, entry)
   const fact = pageFact(cfg, work, entry, pr, branch, placed)
   return {
     ...base,
@@ -5092,7 +5102,7 @@ function pageReport (cfg, work, { entry, branch, pr, error, adopted = false }) {
     warning: placed.warning ?? null,
     // Kept with the work so a rebuild starts from it. Null where the data root is wider than the
     // code: then the skill keeps it somewhere of its own.
-    source: pageSourceAllowed(visibilityOf(repoSpec(entry)), dataRootVisibility()) ? path.join(recordDir(work.id), 'pages', `${entry.repo}${side ? `-${pr.number}` : ''}.md`) : null,
+    source: pageSourceAllowed(visibilityOf(cfg, repoSpec(entry)), dataRootVisibility()) ? path.join(recordDir(work.id), 'pages', `${entry.repo}${side ? `-${pr.number}` : ''}.md`) : null,
   }
 }
 
@@ -5130,18 +5140,18 @@ function readBuiltPage (file, expected) {
 // nothing written where it will not do, and warns whenever what it wrote is public. The visibility
 // judged is that of the repo the page claims, so its head must be a commit of that repo: otherwise a
 // private repo's code could go up under a public PR's name.
-function writePage (entry, number, html, head, { root, allowPublic = false } = {}) {
+function writePage (cfg, entry, number, html, head, { root, allowPublic = false } = {}) {
   let present = false
-  const unknown = trackerFailure(() => { present = github().commitExists(entry.org, entry.repo, head) })
+  const unknown = trackerFailure(() => { present = hostFor(entry.org, cfg).commitExists(entry.org, entry.repo, head) })
   if (unknown) die(`${entry.repo}: GitHub would not say whether ${head.slice(0, 7)} is a commit of ${repoSpec(entry)} (${unknown}) — nothing published`)
   if (!present) die(`${entry.repo}: the page is at ${head.slice(0, 7)}, which is not a commit of ${repoSpec(entry)}, so it was built from other code — nothing published`)
-  const placed = pageSiteOf(entry, { ...(root ? { root } : {}), fresh: true })
+  const placed = pageSiteOf(cfg, entry, { ...(root ? { root } : {}), fresh: true })
   if (placed.why) die(`${entry.repo}: no reading page — ${placed.why}. Nothing published`)
   if (placed.needsPublicFlag && !allowPublic) die(`${entry.repo}: ${placed.warning}. Nothing published`)
   const { path: where, url } = pageAddress(placed, entry.org, entry.repo, number)
   const [org, name] = placed.spec.split('/')
   const message = `Reading page for ${repoSpec(entry)}#${number} at ${head.slice(0, 7)}`
-  const failed = trackerFailure(() => github().putPage(org, name, { branch: placed.branch, path: where, content: html, message }))
+  const failed = trackerFailure(() => host().putPage(org, name, { branch: placed.branch, path: where, content: html, message }))
   if (failed) die(`${entry.repo}: could not publish to ${placed.spec} (${failed}) — nothing recorded`)
   ok(`${entry.repo}: reading page at ${head.slice(0, 7)} on ${placed.spec}  ${C.dim(url)}`)
   if (placed.public) warn(`${entry.repo}: this page is public${placed.needsPublicFlag ? ', by --public' : ''}: ${placed.publicReason}`)
@@ -5159,7 +5169,7 @@ function publishPage (cfg, work, rows, { publish: file, public: allowPublic }) {
   const { html, metas, target } = readBuiltPage(file, (wanted, built, said) =>
     open.find(r => r.pr.url.toLowerCase() === wanted) || die(`${built} describes ${said}, which is no open PR of ${work.id} (${open.map(r => r.pr.url).join(', ')}) — nothing published`))
   const { entry, branch, pr } = target
-  const url = writePage(entry, pr.number, html, metas.head, { allowPublic: allowPublic === true })
+  const url = writePage(cfg, entry, pr.number, html, metas.head, { allowPublic: allowPublic === true })
   const page = { url, head: metas.head, number: pr.number, at: new Date().toISOString() }
   ensureBranchRecord(entry, branch, branch === work.branch ? entry.base : null).page = page
   commitAs(work.id, `reading page ${entry.repo} ${metas.head.slice(0, 7)}`)
@@ -5167,9 +5177,9 @@ function publishPage (cfg, work, rows, { publish: file, public: allowPublic }) {
   const saying = pageSaying({ repo: entry.repo, due: false, page, prHead: pr.head })
   if (saying) step(saying.says)
   // A link no PR of this repo may carry is printed, so a page is never published and left unfound.
-  const linkable = pageLinkable(url, mayLink(repoSpec(entry)))
+  const linkable = pageLinkable(url, mayLink(cfg, repoSpec(entry)))
   if (!linkable) step(unlinkable(pr.number, page))
-  if (branch !== work.branch) return linkStagePr(entry, branch, pr.number, page, linkable)
+  if (branch !== work.branch) return linkStagePr(cfg, entry, branch, pr.number, page, linkable)
   if (linkable) step(`\`rig pr --refresh\` carries the link into PR #${pr.number}; a new page can take a minute to serve`)
 }
 
@@ -5178,13 +5188,13 @@ const unlinkable = (number, page) => `PR #${number} may not carry that link, sin
 // The stage PR's body keeps everything it said, and gains or moves the marked region, or loses it
 // where the link may no longer go. Idempotent. Read again here, since the upload took a while and
 // someone may have edited it, and only the body is sent. A link it could not write is printed.
-function linkStagePr (entry, branch, number, page, linkable) {
+function linkStagePr (cfg, entry, branch, number, page, linkable) {
   let fresh = null
-  const unread = trackerFailure(() => { fresh = github().prForBranch(entry.org, entry.repo, branch) })
+  const unread = trackerFailure(() => { fresh = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, branch) })
   if (unread || fresh?.number !== number) return warn(`${entry.repo}: could not read PR #${number} to write its link${unread ? ` (${unread})` : ''} — ${pageLine(page)}`)
   const body = linkable ? pageRegion(fresh.body, page) : pageRegionRemoved(fresh.body)
   if (body === (fresh.body ?? '')) return
-  const failed = trackerFailure(() => github().editPr(entry.org, entry.repo, number, { body }))
+  const failed = trackerFailure(() => hostFor(entry.org, cfg).editPr(entry.org, entry.repo, number, { body }))
   if (failed) return warn(`${entry.repo}: could not write the link into PR #${number} (${failed}) — ${pageLine(page)}`)
   if (linkable) step(`PR #${number} carries the link`)
   else step(`PR #${number}'s old link is taken out`)
@@ -5212,31 +5222,32 @@ function pageRootForOrg (org) {
 // the person to post.
 function pageOutside (text, flags) {
   const named = prFromUrl(text) || die(`${text} is not a GitHub pull request's URL`)
+  // The data root holding the org says which host its repos are on, and is where the page goes.
+  const { root, rigJson: cfg } = pageRootForOrg(named.org)
   let pr = null
-  const failed = trackerFailure(() => { pr = github().prByNumber(named.org, named.repo, named.number) })
+  const failed = trackerFailure(() => { pr = hostFor(named.org, cfg).prByNumber(named.org, named.repo, named.number) })
   if (failed) die(`GitHub would not say what ${named.url} is (${failed})`)
   if (!pr) die(`GitHub has no pull request at ${named.url}`)
   // GitHub's spelling from here on, not whatever was typed: it goes into the page's path.
   const { org, repo: name } = prFromUrl(pr.url) || named
   const entry = { org, repo: name }
   const spec = repoSpec(entry)
-  const { root, rigJson } = pageRootForOrg(org)
   const notOpen = pr.state && pr.state !== 'OPEN' ? `${spec}#${pr.number} is ${pr.state.toLowerCase()}` : null
   if (flags.publish !== undefined) {
     const { html, metas } = readBuiltPage(flags.publish, (wanted, built, said) => wanted === pr.url.toLowerCase() || die(`${built} describes ${said}, not ${pr.url} — nothing published`))
-    const url = writePage(entry, pr.number, html, metas.head, { root, allowPublic: flags.public === true })
+    const url = writePage(cfg, entry, pr.number, html, metas.head, { root, allowPublic: flags.public === true })
     const page = { url, head: metas.head }
     say(pageLine(page))
     if (notOpen) step(notOpen)
     const moved = pageSaying({ repo: `${spec}#${pr.number}`, due: false, page, prHead: pr.head })
     if (moved) step(moved.says)
-    if (pageLinkable(url, mayLink(spec, root))) step(`recorded nowhere, and nothing was posted to ${pr.url}: the link is yours to post`)
+    if (pageLinkable(url, mayLink(cfg, spec, root))) step(`recorded nowhere, and nothing was posted to ${pr.url}: the link is yours to post`)
     else step(`recorded nowhere, and nothing was posted to ${pr.url}. ${unlinkable(pr.number, page)}`)
     return
   }
-  const threshold = pageThresholdOf(rigJson.prPage, entry, loadCatalog(root))
+  const threshold = pageThresholdOf(cfg.prPage, entry, loadCatalog(root))
   const size = pageSize(pr)
-  const placed = pageSiteOf(entry, { root })
+  const placed = pageSiteOf(cfg, entry, { root })
   const report = {
     repo: name,
     label: `${spec}#${pr.number}`,
@@ -5283,15 +5294,15 @@ function refreshPrs (cfg, work, stack) {
   const unknown = unknownStages(stack).map(st => st.branch)
   if (unknown.length) return warn(`GitHub would not say what became of ${unknown.join(', ')} — nothing refreshed`)
   for (const entry of work.repos) {
-    const { pr, prError } = prAndBase(entry, work.branch)
+    const { pr, prError } = prAndBase(cfg, entry, work.branch)
     if (prError) { warn(`${entry.repo}: GitHub would not say whether a PR is open (${prError}) — nothing refreshed`); continue }
     if (pr?.state !== 'OPEN') { step(`${entry.repo}: no open PR — nothing to refresh`); continue }
     const spec = repoSpec(entry)
     const tickets = prTickets(cfg, work, stack, spec)
-    const text = prText(cfg, work, stack, { spec, link: linkOrSay(spec), number: pr.number, tickets })
+    const text = prText(cfg, work, stack, { spec, link: linkOrSay(cfg, spec), number: pr.number, tickets })
     sayTicketsLeftOff(spec, tickets)
     if (prSaysRecord(pr, text)) { step(`${entry.repo}: PR #${pr.number} is already up to date`); continue }
-    const failed = trackerFailure(() => github().editPr(entry.org, entry.repo, pr.number, text))
+    const failed = trackerFailure(() => hostFor(entry.org, cfg).editPr(entry.org, entry.repo, pr.number, text))
     if (failed) { warn(`${entry.repo}: could not refresh PR #${pr.number} (${failed})`); continue }
     ok(`${entry.repo}: PR #${pr.number} refreshed from the record  ${C.dim(pr.url)}`)
   }
@@ -5332,7 +5343,7 @@ function branchRows (cfg, work) {
     for (const b of declared) if (!known.has(b)) known.set(b, { branch: b, base: null, absent: true })
     for (const b of known.values()) {
       let pr = null
-      const prError = trackerFailure(() => { pr = github().prForBranch(entry.org, entry.repo, b.branch) })
+      const prError = trackerFailure(() => { pr = hostFor(entry.org, cfg).prForBranch(entry.org, entry.repo, b.branch) })
       const recorded = b.pr ? { ...b.pr, state: 'MERGED', recorded: true } : null
       const absent = Boolean(b.absent && !pr && !recorded)
       if (absent && !prError) continue
@@ -5384,7 +5395,7 @@ cmds.stage = ({ flags, positional }) => {
     // declared, and declaring and cutting at once is just both in one command.
     const declared = work.stages.find(s => s.branch === branch)
     const key = flags.key === true ? die('--key needs a ticket, PROJ-123 or owner/repo#7') : flags.key
-    if (key && !isProjectKey(key) && !isGithubKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#7`)
+    if (key && !isTicketKey(key)) die(`"${key}" is neither PROJ-123 nor owner/repo#7`)
     if (!declared) {
       const problem = stageBranchProblem(work, branch)
       if (problem) die(problem)
@@ -5506,25 +5517,25 @@ function linkStages (cfg, work, branch, flags) {
   const stack = stackOf(work, branchRows(cfg, work))
   let tool = null
   for (const entry of work.repos) {
-    const s = stageStack(stack, entry, work.branch)
+    const s = stageStack(cfg, stack, entry, work.branch)
     if (!s) { step(`${entry.repo}: fewer than two stage PRs open — nothing to stack`); continue }
     if (s.problem) { warn(`${entry.repo}: not linked — ${s.problem}`); continue }
     const numbers = s.prs.map(pr => `#${pr.number}`).join(', ')
     if (s.linked) { step(`${entry.repo}: already GitHub stack #${s.stack.number}`); sayStackMerge(s.stack.number); continue }
     // Asked once, at the first repo that needs it, and said once; every later repo is still
-    // reported, and none of them can be linked either.
+    // reported, and none of them can be linked either. The stack tool is this machine's.
     if (!tool) {
-      const failed = trackerFailure(() => { tool = github().stackTool() })
+      const failed = trackerFailure(() => { tool = host().stackTool() })
       if (failed) tool = 'unasked'
       if (failed) warn(`could not ask gh about gh stack (${failed})`)
       else if (tool === 'missing') warn('gh stack is not installed — `gh extension install github/gh-stack`; the base branches already carry the stack')
       else if (tool === 'old') warn('gh stack has no `link` — `gh extension upgrade gh-stack`; the base branches already carry the stack')
     }
     if (tool !== 'ok') { step(`${entry.repo}: ${numbers} not linked`); continue }
-    const failed = trackerFailure(() => github().linkStack(entry.org, entry.repo, { base: work.branch, urls: s.prs.map(pr => pr.url) }))
+    const failed = trackerFailure(() => hostFor(entry.org, cfg).linkStack(entry.org, entry.repo, { base: work.branch, urls: s.prs.map(pr => pr.url) }))
     if (failed) { warn(`${entry.repo}: could not link ${numbers} (${failed})`); continue }
     // Read back rather than trusted: `gh stack link` can succeed and leave a PR out.
-    const made = stageStack(stack, entry, work.branch)
+    const made = stageStack(cfg, stack, entry, work.branch)
     if (made.linked) {
       ok(`${entry.repo}: ${numbers} are GitHub stack #${made.stack.number}`)
       sayStackMerge(made.stack.number)
@@ -5580,10 +5591,10 @@ function landStages (cfg, work, branch, flags) {
     // A merge queue picks its own merge method and may land a stack in parts, so neither the
     // merge commit nor the all-or-nothing could be kept.
     let queued = null
-    const unasked = trackerFailure(() => { queued = github().mergeQueue(entry.org, entry.repo, work.branch) })
+    const unasked = trackerFailure(() => { queued = hostFor(entry.org, cfg).mergeQueue(entry.org, entry.repo, work.branch) })
     if (unasked) { problems.push(`${entry.repo}: GitHub would not say whether ${work.branch} has a merge queue (${unasked})`); continue }
     if (queued) { problems.push(`${entry.repo}: ${work.branch} has a merge queue, which picks its own merge method and may land the stages in parts`); continue }
-    const s = stageStack(stack, entry, work.branch)
+    const s = stageStack(cfg, stack, entry, work.branch)
     if (s?.problem) { problems.push(`${entry.repo}: ${s.problem}`); continue }
     // A stack merges into its own base, so one GitHub would not list is one whose base nobody
     // has checked: it may already hold these PRs on top of the work PR, on the base branch.
@@ -5595,10 +5606,10 @@ function landStages (cfg, work, branch, flags) {
     // One open stage PR may still sit in the stack the stages below it merged from, and
     // GitHub merges a stacked PR only with its stack. One GitHub would not list stacks for goes
     // through `gh pr merge`, which lands on the PR's base, checked above, or refuses.
-    const held = s ? null : heldIn(entry, prs[0].number, work.branch)
+    const held = s ? null : heldIn(cfg, entry, prs[0].number, work.branch)
     if (held?.problem) { problems.push(`${entry.repo}: ${held.problem}`); continue }
     for (const pr of prs) {
-      const ready = github().prReadiness(entry.org, entry.repo, pr.number)
+      const ready = hostFor(entry.org, cfg).prReadiness(entry.org, entry.repo, pr.number)
       const says = unready(ready)
       if (says) problems.push(`${entry.repo}: #${pr.number} (${pr.branch}): ${says}`)
       pr.checked = ready?.head || null
@@ -5607,8 +5618,8 @@ function landStages (cfg, work, branch, flags) {
     if (s && !s.linked) needs.add('link')
     plans.push({ entry, prs, stacked: s, held })
   }
-  // Asked once per subcommand, whichever repos need it.
-  const tools = [...needs].map(c => [c, github().stackTool(c)])
+  // Asked once per subcommand, whichever repos need it: the stack tool is this machine's.
+  const tools = [...needs].map(c => [c, host().stackTool(c)])
   const old = tools.filter(([, t]) => t === 'old').map(([c]) => c)
   if (tools.some(([, t]) => t === 'missing')) problems.push('gh stack is not installed — `gh extension install github/gh-stack`; a stack of stage PRs lands only as one')
   else if (old.length) problems.push(`gh stack has no \`${old.join('` or `')}\` — \`gh extension upgrade gh-stack\``)
@@ -5616,11 +5627,11 @@ function landStages (cfg, work, branch, flags) {
 
   const numbers = prs => prs.map(pr => `#${pr.number}`).join(', ')
   for (const { entry, stacked } of plans.filter(p => p.stacked && !p.stacked.linked)) {
-    const failed = trackerFailure(() => github().linkStack(entry.org, entry.repo, { base: work.branch, urls: stacked.prs.map(pr => pr.url) }))
+    const failed = trackerFailure(() => hostFor(entry.org, cfg).linkStack(entry.org, entry.repo, { base: work.branch, urls: stacked.prs.map(pr => pr.url) }))
     if (failed) die(`${entry.repo}: could not link ${numbers(stacked.prs)} (${failed}) — nothing landed`)
     // Read back rather than trusted, as `--link` does: a stack missing a PR would merge
     // what sits below it without what it was cut on.
-    const made = stageStack(stack, entry, work.branch)
+    const made = stageStack(cfg, stack, entry, work.branch)
     if (made.unknown) die(`${entry.repo}: ${numbers(stacked.prs)} were linked, and GitHub would not list its stacks to say where — nothing landed`)
     if (!made.linked) die(`${entry.repo}: gh stack link ran, and ${numbers(stacked.prs)} are still not one stack — nothing landed`)
   }
@@ -5632,14 +5643,14 @@ function landStages (cfg, work, branch, flags) {
     // takes no head to match, so a push since would land what nothing checked. A window stays,
     // a short one.
     const changed = prs.flatMap(pr => {
-      const ready = github().prReadiness(entry.org, entry.repo, pr.number)
+      const ready = hostFor(entry.org, cfg).prReadiness(entry.org, entry.repo, pr.number)
       const says = unready(ready) || (ready.head !== pr.checked ? 'it was pushed to since it was checked' : null)
       return says ? [`#${pr.number} (${pr.branch}): ${says}`] : []
     })
     if (changed.length) die(`${entry.repo}: ${changed.join('; ')} — run it again${landed.length ? ` — ${landed.join('; ')} landed already` : ' — nothing landed'}`)
     const failed = trackerFailure(() => stacked || held
-      ? github().mergeStack(entry.org, entry.repo, top.number)
-      : github().mergePr(entry.org, entry.repo, top.number, { head: top.checked }))
+      ? hostFor(entry.org, cfg).mergeStack(entry.org, entry.repo, top.number)
+      : hostFor(entry.org, cfg).mergePr(entry.org, entry.repo, top.number, { head: top.checked }))
     if (failed) die(`${entry.repo}: could not land ${numbers(prs)} (${failed})${landed.length ? ` — ${landed.join('; ')} landed already` : ''}`)
     ok(`${entry.repo}: landed ${numbers(prs)} in ${work.branch}`)
     landed.push(`${numbers(prs)} in ${entry.repo}`)
@@ -5651,9 +5662,9 @@ function landStages (cfg, work, branch, flags) {
 // The open GitHub stack a lone stage PR sits in, or null: in none, or GitHub would not list
 // them. `problem` where merging it with that stack would land something else, past the work
 // branch or below the PR.
-function heldIn (entry, number, workBranch) {
+function heldIn (cfg, entry, number, workBranch) {
   let stacks = null
-  trackerFailure(() => { stacks = github().stacks(entry.org, entry.repo) })
+  trackerFailure(() => { stacks = hostFor(entry.org, cfg).stacks(entry.org, entry.repo) })
   const held = stacks?.find(s => s.open && s.prs.includes(number))
   if (!held) return null
   const below = held.prs.slice(0, held.prs.indexOf(number)).filter(n => held.openPrs.includes(n))
@@ -5683,10 +5694,10 @@ function unready (ready) {
 // lists, and `unknown` when it would not list them. Null, with no lookup, where fewer than two
 // are open. `rig next` and `rig stage --link` both read it, so the offer and the command never
 // disagree about what there is to link.
-function stageStack (stack, entry, workBranch) {
+function stageStack (cfg, stack, entry, workBranch) {
   if (!stackState(stack, entry.repo, workBranch, [])) return null
   let stacks = null
-  trackerFailure(() => { stacks = github().stacks(entry.org, entry.repo) })
+  trackerFailure(() => { stacks = hostFor(entry.org, cfg).stacks(entry.org, entry.repo) })
   return { ...stackState(stack, entry.repo, workBranch, stacks || []), unknown: stacks === null }
 }
 
@@ -6404,7 +6415,7 @@ cmds.close = ({ flags }) => {
     const s = states[i]
     const onWorkBranch = ensureBranchRecord(r, work.branch, r.base)
     if (!verdict.repos[i].merged || !s.pr || onWorkBranch.pr?.number === s.pr.number) return
-    const { record, error } = terminalPr(r, s.pr)
+    const { record, error } = terminalPr(cfg, r, s.pr)
     if (record) onWorkBranch.pr = record
     // Said out loud: a close that could not record looks identical to one that did, and the
     // work is about to lose the worktree its first commit could have been read from.
@@ -6417,7 +6428,7 @@ cmds.close = ({ flags }) => {
   for (const s of stack.filter(s => !s.withdrawn)) {
     for (const r of work.repos.filter(r => s.repos.includes(r.repo))) {
       if (branchRecord(r, s.branch)?.pr) continue
-      const { pr, base, error } = mergedPrRecord(r, s.branch)
+      const { pr, base, error } = mergedPrRecord(cfg, r, s.branch)
       if (pr) ensureBranchRecord(r, s.branch, base).pr = pr
       else if (error) warn(`${r.repo} ${s.branch}: ${error} — not recorded; \`rig backfill --work ${id}\` once GitHub answers again`)
     }
@@ -6743,7 +6754,7 @@ function closeHere (cfg, work, flags) {
 // only once every PR merged; an abandoned or forced
 // close of a work whose PRs all merged touched neither, and reopens. A stored PR is a merged
 // one's terminal facts (decision 60). `ask` answers for a repo the record holds none for.
-function landedPrs (work, ask = () => null) {
+function landedPrs (cfg, work, ask = () => null) {
   if (work.abandonedAt || work.forcedAt || !work.repos.length) return null
   const prs = work.repos.map(r => {
     const number = workBranch(r, work)?.pr?.number ?? ask(r)
@@ -6772,9 +6783,9 @@ cmds.reopen = ({ flags, positional }) => {
   if (open) die(`data root "${open.name}" holds ${id} open already — this closed copy is the one a move left behind`)
   // A close can land a work and still fail to record a PR, warning `rig backfill`; GitHub is
   // asked for that repo's, and a GitHub that will not say refuses rather than guesses.
-  const landed = landedPrs(work, r => {
+  const landed = landedPrs(cfg, work, r => {
     let pr = null
-    const error = trackerFailure(() => { pr = github().prForBranch(r.org, r.repo, work.branch) })
+    const error = trackerFailure(() => { pr = hostFor(r.org, cfg).prForBranch(r.org, r.repo, work.branch) })
     if (error) die(`GitHub would not say whether ${r.repo}'s PR merged (${error}), and ${id}'s close may have landed it — run this again once GitHub answers`)
     return pr?.state === 'MERGED' ? pr.number : null
   })
@@ -6807,7 +6818,8 @@ cmds.reopen = ({ flags, positional }) => {
 
 // Every ticket the work and its stages hold, told once that the close is undone. A comment and
 // nothing more: rig closed none of them for a work it reopens, and a stage's ticket closed
-// because its slice landed is still right to be closed.
+// because its slice landed is still right to be closed. Nor is one moved: a work rig reopens did
+// not land, so its close moved nothing, and where the ticket goes now is the person's to say.
 function reopenWriteBack (cfg, work, stopped) {
   const keys = [...new Set([work.tickets || [], ...work.stages.map(s => s.tickets || [])].flat())]
   const opening = `Reopened — \`rig reopen\` ran. The work was ${stopped} and is open again.`
@@ -6826,9 +6838,9 @@ function reopenWriteBack (cfg, work, stopped) {
       continue
     }
     const tracker = trackerProviders()[route.kind]
-    const notCommented = tracker.closes
-      ? trackerFailure(() => tracker.comment(key, body(linkOrSay(key.split('#')[0]))))
-      : trackerFailure(() => tracker.comment(key, `${body(true)}\n\n${tracker.footer}`, route))
+    const notCommented = tracker.can.close
+      ? trackerFailure(() => tracker.comment(key, body(mayLinkOn(cfg, tracker, key))))
+      : trackerFailure(() => tracker.comment(key, withFooter(body(true), footerFor(tracker, route.config)), route))
     if (notCommented) warn(`${key}: could not comment (${notCommented})`)
     else step(`commented on ${key}`)
   }
@@ -6859,15 +6871,16 @@ cmds.tidy = ({ flags }) => {
       }
       seen.add(id)
       // `--data` only where the rule cannot place the work by itself (decision 191).
-      if (leftHere(cfg, work, loc.roots)) leftovers.push({ work, root: rootHoldingWork(loc.roots, id).name ? null : name })
+      // Its repos are on the hosts the root holding its record names, whichever root is chosen.
+      if (leftHere(cfg, work, loc.roots)) leftovers.push({ work, root: rootHoldingWork(loc.roots, id).name ? null : name, hosts: (readOrg(rootLoc) ?? {}).host })
     }
   }
   sayUnreadable(unreadable)
   if (!leftovers.length) return ok('nothing to tidy — no closed work has a folder on this machine')
 
   let notCleared = 0
-  for (const { work, root } of leftovers) {
-    const { blockers, cleared } = clearLeftover(cfg, work, { dryRun })
+  for (const { work, root, hosts } of leftovers) {
+    const { blockers, cleared } = clearLeftover({ ...cfg, host: hosts }, work, { dryRun })
     if (blockers.length) {
       notCleared++
       const data = root ? ` --data ${root}` : ''
@@ -6943,7 +6956,7 @@ cmds.backfill = ({ flags }) => {
       for (const b of entry.branches) {
         const already = !!b.pr
         if (already && !flags.force) continue
-        const { pr, error } = mergedPrRecord(entry, b.branch)
+        const { pr, error } = mergedPrRecord(cfg, entry, b.branch)
         if (error) { unresolved.push(`${id}/${entry.repo} ${b.branch}: ${error}`); continue }
         if (!pr) continue   // not terminal — nothing to store, nothing to report
         b.pr = pr
@@ -7357,6 +7370,9 @@ function doctorWork (cfg, id, root, roots) {
     throw e
   }
   const out = { id, closed: !!work.closedAt, contradictions: contradictions(work), folderMissing: false, strays: [], repos: [], holders }
+  // For the org whose tracker is none while its works carry keys (`untrackedKeys`): the work's
+  // orgs, every key it and its stages carry, and when it closed.
+  out.ticketed = { orgs: orgsOf(work), tickets: ticketsCarried(work), closedAt: work.closedAt || null }
   if (out.closed) return leftHere(cfg, work, roots) ? { ...out, leftover: stoppedOn(work) } : out
   out.contextDoc = contextDocFindings(work, root)
   const wd = workDir(cfg, id)
@@ -7400,11 +7416,39 @@ function doctorRoot (name, loc, hasGit) {
       orgs: cfg?.orgs.length ?? 0,
       stamp: orgFileExists ? doctorStamp(readOrg(loc) ?? {}) : null,
     },
-    orgs: (cfg?.orgs ?? []).map(org => ({ org, identity: effectiveIdentity(cfg, org), tracker: cfg.tracker?.[org] || null })),
+    orgs: (cfg?.orgs ?? []).map(org => {
+      const tracker = cfg.tracker?.[org] || null
+      const provider = doctorTracker(tracker, org)
+      const unknownKind = holdsTickets(tracker) && !provider ? tracker.kind : null
+      // An org with no tracker has no provider line to carry a map's problem, so it is said here.
+      const mapProblems = !provider && !unknownKind ? transitionProblems(tracker, org, { can: false, label: 'no tracker' }) : []
+      return { org, identity: effectiveIdentity(cfg, org), tracker, provider, untracked: null, unknownKind, mapProblems, hostProblem: hostMapReadable(cfg.host) ? hostProblem(cfg.host, org) : null }
+    }),
+    // rig.json's whole `tracker` map, which routes a key as a close would.
+    trackers: cfg?.tracker || {},
+    // What is wrong with rig.json's `host` map beyond any listed org's own entry.
+    hostProblems: cfg ? hostMapProblems(cfg.host, cfg.orgs) : [],
     drafts: entries.filter(e => e.draft).map(e => e.repo),
     catalogueFreshness: cfg ? catalogueFreshness(root, entries, cfg.mirrorRoot, hasGit) : [],
   }
 }
+
+// An org's tracker as doctor says it: its provider's label, the tool it goes through, what rig
+// can do there (every `can` it declares true, in its order), and the provider's check for the
+// org's way in, which each provider answers once per run.
+function doctorTracker (tracker, org) {
+  const p = holdsTickets(tracker) && Object.hasOwn(trackerProviders(), tracker.kind) ? trackerProviders()[tracker.kind] : null
+  if (!p) return null
+  return {
+    label: p.label,
+    via: p.via ? p.via(tracker) : null,
+    can: Object.keys(p.can).filter(c => p.can[c]),
+    check: p.check ? p.check(tracker, org) : null,
+    transitions: describeTransitions(tracker),
+    transitionProblems: transitionProblems(tracker, org, { can: p.can.transition, label: p.label }),
+  }
+}
+
 
 // How far each catalogue entry is behind the repo it describes: commits on that repo's default
 // branch since the entry's own last commit in the data root. `talks_to`, `setup` and `check` are
@@ -7562,11 +7606,12 @@ function doctorSnapshot () {
   const describe = hasGit ? git(toolRoot(), 'describe', '--tags', '--long', '--match', 'v[0-9]*').out : null
   const roots = doctorRootLocations(loc).map(root => doctorRoot(root.name, root.loc, hasGit))
   const disk = freeSpace(cfg.workRoot)
-  // Needed if *any* root tracks in Jira: twg is one tool on one machine, so the question is
-  // about the installation and not about whichever knowledge happens to be in hand.
-  const jiraTracked = roots.some(r => r.orgs.some(o => o.tracker?.kind === 'jira'))
-  // The same for Linear, whose one need is the API key the machine half points at.
-  const linearTracked = roots.some(r => r.orgs.some(o => o.tracker?.kind === 'linear'))
+  const rootWorks = roots.map(r => (r.exists ? listWorkIds(r.path).map(id => doctorWork(cfg, id, r.path, loc.roots)) : []))
+  // Routed with the root's whole `tracker` map, as a close routes them, not only its orgs'.
+  roots.forEach((r, i) => {
+    const input = { trackers: r.trackers, works: rootWorks[i].map(w => w.ticketed).filter(Boolean), rootOrgs: r.orgs.map(o => o.org), now: current.machine.now() }
+    for (const o of r.orgs) if (!holdsTickets(o.tracker)) o.untracked = untrackedKeys(o.org, input)
+  })
 
   return {
     setUp: true,
@@ -7585,9 +7630,7 @@ function doctorSnapshot () {
     git: hasGit ? gv.out : null,
     rig: { recordFormat: MAJOR, root: toolRoot(), mark: releaseMark({ describe, head: tool.head }) },
     freshness: doctorFreshness(cfg, tool),
-    gh: github().auth(),
-    jira: { needed: jiraTracked, present: jiraTracked && jira().present() },
-    linear: linearTracked ? { needed: true, ...linearKeyState() } : { needed: false, present: false },
+    gh: host().auth(),
     // Skipped rather than attempted without git: doctor is the command you run *because*
     // something is wrong, so it has to reach the end and report everything it can.
     gitConfig: hasGit
@@ -7602,7 +7645,7 @@ function doctorSnapshot () {
     // Every root's works in one list, because the two checks made of them are made of the work
     // root, which is shared. A work id is unique across the roots, so the union needs no
     // tie-breaking and the findings need not say which root a work came from.
-    works: oneCopyEach(roots.filter(r => r.exists).flatMap(r => listWorkIds(r.path).map(id => doctorWork(cfg, id, r.path, loc.roots)))),
+    works: oneCopyEach(rootWorks.flat()),
     disk: disk ? { label: disk.label, freeGb: Math.round(disk.bytes / 1e9) } : null,
   }
 }
@@ -7638,6 +7681,7 @@ const USAGE = `  rig init                        one-time setup; "rig prompt set
        --name <name>               what to call this data root; it becomes the current one
        [--email x] [--work-root d] [--data-root d]            -> rig.local.json (this machine)
        [--orgs a,b] [--tracker a=github:owner/repo,b=jira:KEY,c=linear:TEAM,d=none] -> rig.json (the data root)
+                          (b=jira+rest:KEY@acme.atlassian.net reaches Jira through its REST API, not twg)
   rig new <id> --title "..."      create a work (reads a brief on stdin)
        --key K | --ticket [--org o] [--field k=v,...] [--parent KEY] [--dry-run] | --no-ticket
        one of the three is required whenever a tracker is configured (the ticket
@@ -7983,8 +8027,10 @@ function invocationOf ({
     machine,
     github: adapterResolver('RIG_FAKE_GITHUB', githubViaGh, githubInMemory),
     jira: adapterResolver('RIG_FAKE_TWG', twgViaCli, twgInMemory),
+    jiraRest: adapterResolver('RIG_FAKE_JIRA_REST', jiraRestViaNode, jiraRestFake),
     linear: adapterResolver('RIG_FAKE_LINEAR', linearViaNode, linearInMemory),
     providers: null,
+    hosts: null,
     location: null,
     requestedData: null,
     requestedWork: null,
@@ -8032,7 +8078,7 @@ export function run (argv, io = {}) {
 export {
   parseArgs, parseFrontmatter, parseTrackerFlag, isProjectKey, isGithubKey, slug, trackerFor, BOOL_FLAGS, RigError, repoOfRemote, webUrlOf,
   anyTrackerConfigured, ticketsLabel,
-  activityAt, relativeAge, prTiming, terminalPr, branchFirstCommitAt, baseLabel, baseMoved, sinceFlag, resolveJiraFields,
+  activityAt, relativeAge, prTiming, terminalPr, branchFirstCommitAt, baseLabel, baseMoved, sinceFlag,
   spawnDefaults, refreshSpawn, refreshArgv, effectiveIdentity, parseDf, bytesFree, freeSpace, realGitFor, programPath, gitForWindowsSh,
   directionSection, directionBody, directionIsTodo, pullRequestSaid,
   spawnFailure,

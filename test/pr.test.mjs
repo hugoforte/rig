@@ -364,6 +364,19 @@ test('a data root as public as the repo is linked all the same, however its remo
     })))
 })
 
+test('the data root\'s own repo is asked of the default host, whatever rig.json names for its owner', () => {
+  const file = path.join(dataRoot, 'rig.json')
+  const was = fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), host: { keeper: { kind: 'paper' } } }, null, 2))
+  try {
+    withDataRemote('https://github.com/keeper/rig-data.git', () =>
+      withVisibility('keeper/rig-data', 'public', () => withVisibility('acme/billing', 'public', () => {
+        refresh('public-pr')
+        assert.match(bodyOf('feat/public-pr'), /\nContext doc: https:\/\/github\.com\/keeper\/rig-data\/blob\/main\/work\/public-pr\/context\.md$/)
+      })))
+  } finally { fs.writeFileSync(file, was) }
+})
+
 test('a data root remote with credentials in it, or spelled scp-style, links cleanly (#202)', () => {
   for (const remote of ['https://x-access-token:SECRET@github.com/acme/rig-data.git', 'git@github.com:acme/rig-data.git']) {
     withDataRemote(remote, () =>
