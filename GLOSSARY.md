@@ -64,6 +64,10 @@ _Avoid_: plugin, integration, driver
 Where an org's repos live and their pull requests are reviewed and merged, behind the one port every host implements (`bin/hosts/`, ADR 0006). GitHub is the only one, and the default when `rig.json` names no `host.<org>`. Not an agent host, which is where agent sessions run.
 _Avoid_: forge, remote, platform
 
+**PR state**:
+What a host says of a pull request, in rig's words whichever host said it (DESIGN.md decision 244). Its state is `open` (a draft included: being a draft is a flag of its own), `merged`, or `closed` without merging. Its checks, the head commit's rolled up, are `passing`, `failing`, or `pending` (running, or required and not yet reported), and null where none are set up. Its review decision is `approved`, `changes-requested` or `review-required`, null where no rule asks for one, and whether it merges cleanly is `mergeable`, `conflicting` or `unknown`.
+_Avoid_: status, GitHub's own words (`OPEN`, `SUCCESS`) anywhere but its host module
+
 **Way in**:
 How rig reaches an org's tracker, named by `via` in `rig.json`: `twg` or `rest` for Jira, the default when `via` is absent being the first the provider lists. The provider picks its adapter by it.
 _Avoid_: backend, transport, client

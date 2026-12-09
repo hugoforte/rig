@@ -132,7 +132,12 @@ host built yet:
   `repoExists`, `clone`, `createRepo`, `prForBranch`, `prsOnto`, `prByNumber`, `prTimeline`,
   `createPr`, `editPr`, `prReview`, `prReadiness`, `mergeQueue`, `mergePr`, `mergeStack`,
   `stacks`, `stackTool`, `linkStack`, `labels`, `pagesSite`, `putPage` and `commitExists`, which
-  carry the adapter's contract unchanged. The registry's header is the list.
+  carry the adapter's contract. The registry's header is the list.
+- A host answers every pull request state in rig's words, never its own: a PR is `open`,
+  `merged` or `closed`, its checks `passing`, `failing` or `pending`, its review decision
+  `approved`, `changes-requested` or `review-required`, and its merge `mergeable`, `conflicting` or
+  `unknown` (DESIGN.md decision 244). Each host module maps its own words, so the core compares
+  against none of GitHub's, which a test that reads the core checks.
 - `bin/rig.mjs` reaches the host only through `hostFor(org, config)`, or `host()` for the data
   root's own repo (its visibility, its Pages site, the page written there, its clone and
   creation) and for what belongs to this machine rather than to a repo (whether `gh` is signed
@@ -167,4 +172,4 @@ host built yet:
   rig's own repository on GitHub, outside any data root, and `pullsForCommit` is the one call it
   makes; it is not a call the core makes, so it is not on the port.
 - A second host is one module in `bin/hosts/`, its adapter, and a run of the contract suite.
-  Moving rig's own pull request states off GitHub's words (`OPEN`, `MERGED`) is the next stage.
+  The states it answers are already rig's words, so its module maps its own and nothing else moves.
