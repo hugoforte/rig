@@ -32,6 +32,34 @@ test('a host kind rig does not know has doctor warn, naming the org and rig.json
   assert.match(r.out, /! acme: host\.acme in rig\.json names "paper", which is not a host rig knows \(github\)/)
 })
 
+test('rig pr refuses a work with one org on a host rig does not know before it opens any PR', () => {
+  // A second org, beta, with a repo of its own beside acme's billing.
+  const ledger = path.join(m.remotesDir, 'beta', 'ledger.git')
+  fs.mkdirSync(path.dirname(ledger), { recursive: true })
+  m.gitMust(m.tmp, 'clone', '-q', '--bare', m.bare('billing'), ledger)
+  const state = m.github()
+  state.repos['beta/ledger'] = { language: '', visibility: 'private', prs: [] }
+  m.setGithub(state)
+  const orgs = JSON.parse(original).orgs
+  fs.writeFileSync(rigJson, JSON.stringify({ ...JSON.parse(original), orgs: [...orgs, 'beta'] }, null, 2))
+  const plain = fs.readFileSync(rigJson, 'utf8')
+  try {
+    assert.equal(rig(['new', 'two-orgs', '--type', 'feat', '--no-ticket']).code, 0)
+    for (const repo of ['billing', 'beta/ledger']) {
+      const r = rig(['attach', repo, '--work', 'two-orgs'])
+      assert.equal(r.code, 0, r.out)
+      const dest = path.join(m.workRoot, 'two-orgs', repo.split('/').at(-1))
+      m.commitWork(dest, `two-orgs: ${repo}`)
+      m.gitMust(dest, 'push', '-q', '-u', 'origin', 'HEAD')
+    }
+    fs.writeFileSync(rigJson, JSON.stringify({ ...JSON.parse(plain), host: { beta: { kind: 'paper' } } }, null, 2))
+    const r = rig(['pr', '--work', 'two-orgs'])
+    assert.notEqual(r.code, 0)
+    assert.match(r.out, /host\.beta in rig\.json names "paper", which is not a host rig knows/)
+    assert.deepEqual(m.github().repos['acme/billing'].prs.filter(p => p.branch === 'feat/two-orgs'), [], 'no PR opened on acme either')
+  } finally { fs.writeFileSync(rigJson, original) }
+})
+
 test('a host kind rig does not know is refused at the first call that reaches the org\'s host', () => {
   const r = withHost({ acme: { kind: 'paper' } }, () => rig(['page', 'https://github.com/acme/billing/pull/1']))
   assert.notEqual(r.code, 0)

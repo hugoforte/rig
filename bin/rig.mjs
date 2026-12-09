@@ -4803,6 +4803,9 @@ cmds.pr = ({ flags }) => {
   const work = openWork(cfg, flags)
   if (!work.repos.length) die(`${work.id} has no repos attached — there is nothing to open a PR on`)
   if (work.closedAt) die(`${work.id} is ${work.abandonedAt ? 'abandoned' : 'closed'}`)
+  // Every repo's host, before anything is asked or opened: a host.<org> rig cannot use refuses
+  // here, not after the PRs of the repos before it are open with their tickets left unmoved.
+  for (const entry of work.repos) hostFor(entry.org, cfg)
 
   const stack = work.stages.length ? stackOf(work, branchRows(cfg, work)) : []
   if (flags.refresh) return refreshPrs(cfg, work, stack)
