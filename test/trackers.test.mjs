@@ -151,14 +151,27 @@ const setTracker = tracker => {
 }
 const record = id => readJson(path.join(install.dataRoot, 'work', id, 'work.json'))
 
-test('an org whose tracker is none closes a work with an ABC-123 ticket in one quiet line, never reaching twg', () => {
+// The data root, acme's tracker none, and its work `quiet` carrying ABC-1, open: made by whichever
+// of the tests below runs first, so each also runs on its own.
+function quietOpen () {
+  if (fs.existsSync(path.join(install.dataRoot, 'work', 'quiet', 'work.json'))) return
   let r = install.rig(['init', '--data-root', install.dataRoot, '--work-root', install.workRoot,
     '--orgs', 'acme', '--tracker', 'acme=none', '--email', 'you@acme.example'])
   assert.equal(r.code, 0, r.out)
   r = install.rig(['new', 'quiet', '--key', 'ABC-1', '--title', 'Quiet'])
   assert.equal(r.code, 0, r.out)
+}
+// The same with `quiet` closed, as the doctor tests read it.
+function quietClosed () {
+  quietOpen()
+  if (record('quiet').closedAt) return
+  const r = install.rig(['close', '--work', 'quiet'])
+  assert.equal(r.code, 0, r.out)
+}
 
-  r = install.rig(['close', '--work', 'quiet'])
+test('an org whose tracker is none closes a work with an ABC-123 ticket in one quiet line, never reaching twg', () => {
+  quietOpen()
+  const r = install.rig(['close', '--work', 'quiet'])
   assert.equal(r.code, 0, r.out)
   assert.doesNotMatch(r.out, /twg/)
   const lines = r.out.split('\n').filter(l => l.includes('ABC-1'))
@@ -169,12 +182,14 @@ test('an org whose tracker is none closes a work with an ABC-123 ticket in one q
 })
 
 test('doctor tells an org whose tracker is none, while its recent works carry keys, to set one', () => {
+  quietClosed()
   const r = install.rig(['doctor'])
   assert.match(r.out, /! acme: tracker is none, but 1 work carries keys like ABC-1: set its tracker in rig\.json \(`rig prompt setup`\)/)
   assert.doesNotMatch(r.out, /acme: no tracker/)
 })
 
 test('doctor routes a key with the whole of rig.json, so a key a tracker of an org not in orgs holds is no warning', () => {
+  quietClosed()
   const file = path.join(install.dataRoot, 'rig.json')
   const was = fs.readFileSync(file, 'utf8')
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), tracker: { acme: { kind: 'none' }, client: { kind: 'jira', project: 'ABC' } } }, null, 2))
@@ -187,6 +202,7 @@ test('doctor routes a key with the whole of rig.json, so a key a tracker of an o
 })
 
 test('doctor counts a key a stage carries, not only the work\'s own', () => {
+  quietClosed()
   const file = path.join(install.dataRoot, 'work', 'quiet', 'work.json')
   const was = fs.readFileSync(file, 'utf8')
   const w = JSON.parse(was)
@@ -521,13 +537,18 @@ test('two orgs at two Jira sites: each ticket is fetched and commented at its ow
     'XYZ-1': { title: 'At beta', body: '', comments: [] },
   } }))
   try {
+    // Each key is fetched by a rig new --key of its own, so each site is asked for one.
     let r = install.rig(['new', 'twosites', '--key', 'ABC-1'], withRestFake())
+    assert.equal(r.code, 0, r.out)
+    r = install.rig(['new', 'twosites-beta', '--key', 'XYZ-1'], withRestFake())
     assert.equal(r.code, 0, r.out)
     r = install.rig(['ticket', 'XYZ-1', '--work', 'twosites'], withRestFake())
     assert.equal(r.code, 0, r.out)
     r = install.rig(['close', '--work', 'twosites'], withRestFake())
     assert.equal(r.code, 0, r.out)
     const calls = readJson(jiraRestState).calls
+    assert.ok(calls.includes('acme.atlassian.net getIssue ABC-1'), calls.join('\n'))
+    assert.ok(calls.includes('example.atlassian.net getIssue XYZ-1'), calls.join('\n'))
     assert.ok(calls.includes('acme.atlassian.net commentIssue ABC-1'), calls.join('\n'))
     assert.ok(calls.includes('example.atlassian.net commentIssue XYZ-1'), calls.join('\n'))
     assert.deepEqual(calls.filter(c => /ABC-1/.test(c) && !c.startsWith('acme.')), [])
