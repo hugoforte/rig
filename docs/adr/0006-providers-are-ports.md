@@ -51,8 +51,9 @@ tracker some ticket is in, and `RIG_FAKE_*` still swaps in the in-memory adapter
   `--dry-run` prints, the create with every lookup made and nothing written until it is sent,
   and the new key.
 - `fetch`, `comment`, `close` (optional, each present where `can` says so).
-- `check()` and `checkLine()` (optional, present where the tracker needs a tool or a key on the
-  machine): the presence checks of `rig init` and `rig doctor`.
+- `via` and `check()` (optional, present where the tracker needs a tool or a key on the
+  machine): the tool it is reached through, and `{ ok, tool, line, fix }` as data, asked once per
+  run, which `rig init` warns with and `rig doctor` prints per org.
 
 **No tracker kind is named outside `bin/providers/`.** `bin/rig.mjs` asks the provider, and a test
 reads `bin/rig.mjs` and fails on a kind comparison, a key split or a direct tracker adapter call.
