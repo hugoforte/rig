@@ -69,6 +69,12 @@ test('markdownToAdf: an ordered list with a bullet list nested one level, and a 
   ))
 })
 
+test('markdownToAdf: a hard break at the end of a list item\'s continuation line stays a hard break', () => {
+  assert.deepEqual(markdownToAdf('- first\n  second  \n  third\\\n  fourth'), doc(
+    ul(li(p(t('first second'), { type: 'hardBreak' }, t('third'), { type: 'hardBreak' }, t('fourth')))),
+  ))
+})
+
 test('markdownToAdf: an ordered list that starts past one keeps its number', () => {
   assert.deepEqual(markdownToAdf('3. third'), doc({ type: 'orderedList', attrs: { order: 3 }, content: [li(p(t('third')))] }))
 })

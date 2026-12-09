@@ -74,9 +74,11 @@ function list (lines, i) {
       const kind = listType(m[2])
       nested.push({ type: kind, text: [m[3]], start: m[2], restart: !nested.length || nested.at(-1).type !== kind })
     } else if (items.length && /^ +\S/.test(line)) {
+      // Only the indent goes: trailing spaces or a backslash are a hard break for inline() to read.
       const last = items.at(-1)
-      if (last.nested.length) last.nested.at(-1).text.push(line.trim())
-      else last.text.push(line.trim())
+      const text = line.replace(/^ +/, '')
+      if (last.nested.length) last.nested.at(-1).text.push(text)
+      else last.text.push(text)
     } else break
     i++
   }
