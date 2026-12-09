@@ -401,3 +401,37 @@ test('an org tracking in Jira, with twg missing, says plainly that twg is what i
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /ABC-8: could not comment \(Jira is reached through twg, and twg is not on PATH: install it, or set acme's tracker in rig\.json to the one that holds ABC-8\)/)
 })
+
+// `rig init` again, as a machine is set up, with one tracker for acme.
+const initWith = tracker => install.rig(['init', '--data-root', install.dataRoot, '--work-root', install.workRoot,
+  '--orgs', 'acme', '--tracker', `acme=${tracker}`, '--email', 'you@acme.example'])
+// Runs `fn` with the fake state in `file` changed by `change`, then puts it back.
+const withState = (file, change, fn) => {
+  const was = fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(was), ...change }))
+  try { return fn() } finally { fs.writeFileSync(file, was) }
+}
+
+test('rig init warns, and goes on, when an org tracks in Jira and twg is missing or too old', () => {
+  let r = initWith('jira:ABC')
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /! twg not found on PATH: install twg: Jira ticket creation, fetch and write-back need it/)
+  r = withState(install.twgStateFile, { present: true, version: 'twg version 1.1.0' }, () => initWith('jira:ABC'))
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /! twg 1\.1\.0 is older than 1\.3: update twg to 1\.3 or later/)
+})
+
+test('rig init with a GitHub tracker and gh logged out says gh once', () => {
+  const r = withState(install.githubStateFile, { auth: 'unauthenticated' }, () => initWith('github:acme/tracker'))
+  assert.equal(r.code, 0, r.out)
+  assert.equal(r.out.split('\n').filter(l => /gh is not authenticated/.test(l)).length, 1, r.out)
+})
+
+test('doctor with a GitHub tracker and gh logged out says gh once, as the host, and counts it once', () => {
+  setTracker({ kind: 'github', repo: 'acme/tracker' })
+  const r = withState(install.githubStateFile, { auth: 'unauthenticated' }, () => install.rig(['doctor']))
+  assert.match(r.out, /! gh authenticated — PR state and org resolution will not work/)
+  assert.match(r.out, /· acme: tracker GitHub acme\/tracker via gh, can: create, comment, close\n/)
+  assert.doesNotMatch(r.out, /acme: gh/)
+  assert.match(r.out, /\n1 thing\(s\) to look at/)
+})
