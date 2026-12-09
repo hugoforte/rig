@@ -119,7 +119,7 @@ rig init --data-root C:\rig-data --work-root C:\w --orgs your-org --tracker your
 rig doctor
 ```
 
-`init` creates the data root as a git checkout with a first commit, writes `rig.local.json` in the clone beside `package.json` (gitignored: the paths, your identity per org), creates the work root, and sets `core.longpaths` so deep `node_modules` paths do not break. `your-org` is a GitHub org or user; `--tracker your-org=none` means no ticket system yet. Re-running `init` is safe. `doctor` should come back clean. Without `--work-root`, `init` picks `D:\w` when a D: drive exists and `~\w` otherwise.
+`init` creates the data root as a git checkout with a first commit, writes `rig.local.json` in the clone beside `package.json` (gitignored: the paths, your identity per org), creates the work root, and sets `core.longpaths` so deep `node_modules` paths do not break. `your-org` is a GitHub org or user; `--tracker your-org=none` means no ticket system yet. A Jira org is `your-org=jira:PROJ` (through twg) or `your-org=jira+rest:PROJ@acme.atlassian.net` (through Jira Cloud's REST API; see the prerequisites for its token). Re-running `init` is safe. `doctor` should come back clean. Without `--work-root`, `init` picks `D:\w` when a D: drive exists and `~\w` otherwise.
 
 ```powershell
 rig new my-first-work --title "Trying rig"     # no prompt; a brief may be piped in
@@ -152,7 +152,11 @@ Everything from here down is detail. Nothing above needs it.
 - Node 18.17 or newer on the 18 line, or 20.3 or newer (DESIGN.md decision 122 says why those).
 - `git` 2.38 or newer, for `git merge-tree --write-tree` and `git rebase --update-refs`. The install scripts refuse an older one.
 - `gh`, logged in (`gh auth login`). rig uses it to find repos, read PR state and open issues.
-- `twg` 1.3 or newer on PATH, only for an org whose tickets live in Jira. GitHub-only setups never need it.
+- For an org whose tickets live in Jira, one of two ways in, chosen per org as `via` in `rig.json`:
+  - `twg` 1.3 or newer on PATH (the default, `"via": "twg"` or no `via`), which keeps the site and login itself;
+  - or Jira Cloud's REST API (`"via": "rest"`, with `"site": "acme.atlassian.net"`), nothing installed: an Atlassian account email and API token, as `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or `"jira": { "keyFile": "<path>" }` in `rig.local.json` naming a dotenv file with both lines. The token stays on the machine and is never printed.
+
+  GitHub-only setups need neither.
 - A Linear personal API key, only for an org whose tickets live in Linear: `LINEAR_API_KEY` in the environment, or `"linear": { "keyFile": "<path>" }` in `rig.local.json`, naming a dotenv file with a `LINEAR_API_KEY=` line. rig talks to Linear's GraphQL API itself, so nothing is installed for it.
 
 No need to verify them by hand: `rig doctor` checks all of these once rig is installed. It says each org's tracker, what rig can do there and whether its tool or key is here, one line each (`acme: tracker Jira PROJ via twg, can: fetch, create, comment`, then `✓ acme: twg 1.3.3`, or the fix). Windows is the first-class platform; Linux and macOS run the same code and the same tests.

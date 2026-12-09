@@ -76,14 +76,17 @@ lands is the last open one carrying it. Jira and Linear
 tickets never auto-transition: that stays with you (`docs/adr/0001-jira-via-twg.md`).
 
 **The org's tracker says where a ticket is told, never the key's shape.** `rig.json` gives each
-org a tracker: `github` (`repo`), `jira` (`project`, reached through `twg`), `linear` (`team`,
+org a tracker: `github` (`repo`), `jira` (`project`, reached through `twg`, or through Jira
+Cloud's REST API at its `site` with `"via": "rest"`), `linear` (`team`,
 reached through Linear's GraphQL API with a personal API key), or `none`. A `PROJ-42` key is a
 Jira key and a Linear key alike, so it goes to the org whose `project` or `team` claims its
 prefix, else to the one kind of tracker the work's orgs keep; two kinds that could hold it are
 warned about, not guessed between. An `owner/repo#7` key names its repo, so it is always
 GitHub's. A ticket whose orgs track in `none` is passed over in one line, and nothing is sent
 (DESIGN.md decision 232). The Linear key comes from `LINEAR_API_KEY`, or the dotenv file
-`rig.local.json`'s `linear.keyFile` names; never ask for one in chat, and never print it.
+`rig.local.json`'s `linear.keyFile` names; never ask for one in chat, and never print it. A Jira
+org reached over REST takes `JIRA_EMAIL` and `JIRA_API_TOKEN` the same way, from the environment
+or the dotenv file `jira.keyFile` names (DESIGN.md decision 241); the same rules hold for the token.
 
 A key the record holds can turn out wrong: an issue transferred to another repo, or deleted and
 opened again, has a new number. Correct it in the record rather than by hand:

@@ -7,9 +7,12 @@ Accepted, 2026-09-16. Supersedes DESIGN.md decision log entries 29 ("Agent fetch
 issues via `gh`; Jira tickets stay with the agent").
 
 Amended 2026-12-09 by [ADR 0006](0006-providers-are-ports.md): Jira is one provider behind the
-tracker port in `bin/providers/`. The "Not configurable" paragraph below still holds today, since
-twg is the only Jira adapter, and stops holding once ADR 0006's `via` key lands and an org can
-choose its Jira adapter.
+tracker port in `bin/providers/`.
+
+The "Not configurable" paragraph below is superseded by DESIGN.md decision 241 (2026-12-09): each
+org chooses how rig reaches Jira with `tracker.<org>.via` in rig.json, `twg` (this ADR, and the
+default when `via` is absent) or `rest` (Jira Cloud's REST API, `bin/jira-rest.mjs`). twg stays
+one option, not the built-in one. The rest of this ADR still describes the twg way in.
 
 ## Context
 
@@ -29,12 +32,13 @@ dependencies) intact: no SDK, no stored credentials, one more CLI on PATH.
 ## Decision
 
 `twg` is rig's Jira client, named in code and handled the same way as `gh`: `bin/jira.mjs`
-is `bin/github.mjs`'s counterpart — one interface (`present`, `getIssue`, `createIssue`,
+is `bin/github.mjs`'s counterpart — one interface (`version`, `getIssue`, `createIssue`,
 `commentIssue`, `fieldMetadata`, `projectComponents`, `activeSprintId`), a `twgViaCli` adapter that shells to
 `twg`, and a `twgInMemory` adapter for tests. "twg not found" is handled like "gh not
 found" — `init` and `doctor` warn, nothing dies.
 
-Not configurable. One implementation, no seam for a second Jira client to plug into — the
+(Superseded by DESIGN.md decision 241, as the status says.) Not configurable. One
+implementation, no seam for a second Jira client to plug into — the
 same call `bin/github.mjs` made in PR 1: an adapter only earns its seam when a second one
 actually exists, and here that second adapter is the in-memory test double, not an
 alternative Jira client.

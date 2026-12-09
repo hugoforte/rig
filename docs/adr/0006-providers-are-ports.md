@@ -39,7 +39,8 @@ tracker some ticket is in, and `RIG_FAKE_*` still swaps in the in-memory adapter
 - `footer` (optional, present where rig comments and does not close): the line a comment ends with.
 - `sameKey(a, b)` (optional): whether two keys the provider owns name one ticket, where that is
   not plain equality (GitHub reads `owner/repo` without case).
-- `flagUsage` and `parseFlag(org, arg)`: the tracker's part of `rig init --tracker`.
+- `flagUsage` and `parseFlag(org, arg, via)`: the tracker's part of `rig init --tracker`, where
+  `via` is the `+way` the flag named, if any.
 - `configProblems(config, org, { create })`: what `tracker.<org>` lacks, as sentences.
 - `claims(config)`, `owns(key)`, `placeOf(key)`: the routing facts. A key a provider owns is
   either placed by the prefix an org's config claims (`PROJ-123`) or names its own place
@@ -51,9 +52,12 @@ tracker some ticket is in, and `RIG_FAKE_*` still swaps in the in-memory adapter
   `--dry-run` prints, the create with every lookup made and nothing written until it is sent,
   and the new key.
 - `fetch`, `comment`, `close` (optional, each present where `can` says so).
-- `via` and `check()` (optional, present where the tracker needs a tool or a key on the
-  machine): the tool it is reached through, and `{ ok, tool, line, fix }` as data, asked once per
-  run, which `rig init` warns with and `rig doctor` prints per org.
+- `vias` (optional): the ways in an org may name with `tracker.<org>.via`, the first being the
+  default when `via` is absent. Jira lists `twg` and `rest`.
+- `via(config)` and `check(config, org)` (optional, present where the tracker needs a tool or a
+  key on the machine): the way in that org's config reaches the tracker through, and
+  `{ ok, tool, line, fix }` as data, asked once per run and way in, which `rig init` warns with
+  and `rig doctor` prints per org.
 
 **No tracker kind is named outside `bin/providers/`.** `bin/rig.mjs` asks the provider, and a test
 reads `bin/rig.mjs` and fails on a kind comparison, a key split or a direct tracker adapter call.
@@ -76,9 +80,9 @@ supply-chain risk rig does not have today. In-tree providers keep one test suite
 If a tracker ever needs to live outside the public repo, the external-command protocol in the
 review is the safer route, and needs its own decision.
 
-**An org will choose the Jira adapter.** A `via` key on `tracker.<org>` selecting the adapter a
-provider stands on is planned for a later stage. Until it lands, Jira is reached only through
-`twg`, as ADR 0001 says.
+**An org chooses the Jira adapter.** A `via` key on `tracker.<org>` selects the adapter the
+provider stands on: `twg` (the default) or `rest`. The provider gets a map of adapters, one per
+way in, and picks one per call from the org's config. DESIGN.md decision 241 records the choice.
 
 ## Consequences
 

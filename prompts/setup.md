@@ -39,10 +39,18 @@ its tree is one `git add` from a leak. `doctor` reports that layout as not set u
 Propose the ones `gh` can see that look like work.
 
 **C. Tracker, per org** — *create and local only.* GitHub Issues (`owner/repo` that holds
-them), Jira (project key, upper case; rig reaches Jira through `twg`, which must be on PATH, 1.3 or newer),
-Linear (team key, upper case, the prefix of its issue keys; rig reaches Linear with a personal API
-key, from `LINEAR_API_KEY` or the dotenv file `rig.local.json`'s `linear.keyFile` names), or none.
-Never ask for a Linear key in chat: say where it goes and let the user put it there.
+them), Jira (project key, upper case), Linear (team key, upper case, the prefix of its issue
+keys; rig reaches Linear with a personal API key, from `LINEAR_API_KEY` or the dotenv file
+`rig.local.json`'s `linear.keyFile` names), or none.
+For a Jira org, also ask how rig should reach Jira; it is the org's `via` in rig.json:
+- `twg` (the default): the `twg` CLI, 1.3 or newer, on PATH; twg keeps the site and the login
+  itself. `--tracker org=jira:KEY` or `org=jira+twg:KEY`.
+- `rest`: Jira Cloud's REST API, nothing installed. It needs the site (`acme.atlassian.net`,
+  `site` in rig.json) and, on each machine, an Atlassian account email and API token (made at
+  id.atlassian.com): `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment, or a dotenv file
+  holding both that `rig.local.json`'s `jira.keyFile` names. `--tracker org=jira+rest:KEY@site`.
+Never ask for a Linear key or a Jira token in chat: say where it goes and let the user put it
+there.
 
 **D. Identity** — every path. The commit email for org repos, per machine. A personal org
 keeps the global default.
