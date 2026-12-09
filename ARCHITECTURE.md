@@ -96,7 +96,7 @@ The data root is an ordinary git checkout shared by every work on the machine. `
 
 **Adapters and fakes.** Each external module exports a real adapter and an in-memory one: `githubViaGh` and `githubInMemory`, `twgViaCli` and `twgInMemory`, `linearViaApi` and `linearInMemory`. `adapterResolver()` picks the fake when `RIG_FAKE_GITHUB`, `RIG_FAKE_TWG` or `RIG_FAKE_LINEAR` names a JSON state file, and `persistFakeTrackers()` writes the state back. `RIG_FAKE_REMOTES` swaps GitHub clone URLs for a folder of bare repos, so git runs for real without a network. Unit tests feed the real adapters a canned `exec` with answers of the shape the real CLI gives. `test/tracker-contract.mjs` holds the cases every tracker provider passes, and `test/tracker-contract.test.mjs` runs them over each provider's in-memory adapter and over its real adapter with canned answers.
 
-**The other plugin-shaped seam.** Session readers: `readers/claude-code.mjs` and `readers/codex.mjs` each export `meta` and `events`, `bin/sessions.mjs` registers them by host name, and nothing else in `bin/` knows a host. The tracker port follows the same pattern; the review proposes it for hosts too. Neither loads code from outside the tool (ADR 0006).
+**The other port-shaped seam.** Session readers: `readers/claude-code.mjs` and `readers/codex.mjs` each export `meta` and `events`, `bin/sessions.mjs` registers them by host name, and nothing else in `bin/` knows a host. The tracker port follows the same pattern; the review proposes it for hosts too. Neither loads code from outside the tool (ADR 0006).
 
 ## Prompts, templates and skills
 
