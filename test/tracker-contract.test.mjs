@@ -220,9 +220,10 @@ test('the registry holds one provider per kind, each under its own kind', () => 
 test('bin/rig.mjs names no tracker kind and calls no tracker adapter directly', () => {
   const source = fs.readFileSync(path.join(ROOT, 'bin', 'rig.mjs'), 'utf8')
   const banned = [
-    "kind === 'github'", "kind === 'jira'", "kind === 'linear'", "key.split('#')",
-    'jira().', 'linear().', '.createIssue(', '.commentIssue(', '.closeIssue(',
+    /['"`](github|jira|linear)['"`]/, // a tracker kind, however it is compared or looked up
+    /split\(\s*['"`]#/, // a key split on its `#` to find its repo
+    /\bjira\(\)\./, /\blinear\(\)\./, /\.(createIssue|commentIssue|closeIssue)\(/, // an adapter called around its provider
   ]
-  assert.deepEqual(banned.filter(b => source.includes(b)), [],
-    'tracker knowledge belongs in bin/providers/ (docs/adr/0006-providers-are-ports.md)')
+  const hits = source.split('\n').flatMap((line, i) => banned.some(re => re.test(line)) ? [`${i + 1}: ${line.trim()}`] : [])
+  assert.deepEqual(hits, [], 'tracker knowledge belongs in bin/providers/ (docs/adr/0006-providers-are-ports.md)')
 })
